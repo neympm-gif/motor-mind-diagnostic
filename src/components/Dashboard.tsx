@@ -1,188 +1,153 @@
-import { useState, useEffect } from "react";
-import { 
-  Gauge, 
-  Thermometer, 
-  Droplets, 
-  Zap, 
-  Timer, 
-  Wind,
-  Battery,
-  Fuel
-} from "lucide-react";
-import GaugeCircular from "./GaugeCircular";
-import LiveDataCard from "./LiveDataCard";
-import ErrorCodeCard from "./ErrorCodeCard";
-import VehicleInfo from "./VehicleInfo";
+import { useEffect, useRef, useState } from "react";
+import { Bluetooth, BluetoothOff, Settings2, Volume2, VolumeX } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import BigGauge from "./BigGauge";
+import { DEFAULT_LIMITS, FONT_MAX, FONT_MIN, FONT_PRESETS, TempLimits, injectionMs, kmPerLiter, litersPerHour, tempZone } from "@/lib/engine";
+import { ElmConnection } from "@/lib/obd";
+import { beep, unlockAudio } from "@/lib/alarm";
+
+const ZONE_COLOR = {
+  cold: "hsl(var(--cold))", normal: "hsl(var(--success))", warn: "hsl(var(--warning))", critical: "hsl(var(--destructive))",
+};
+const ZONE_TEXT = { cold: "MOTOR FRIO", normal: "TEMPERATURA IDEAL", warn: "ATENÇÃO – VENTOINHA", critical: "SUPERAQUECIMENTO!" };
+
+function useStored<T>(key: string, init: T) {
+  const [v, setV] = useState<T>(() => { try { const s = localStorage.getItem(key); return s ? JSON.parse(s) : init; } catch { return init; } });
+  useEffect(() => localStorage.setItem(key, JSON.stringify(v)), [key, v]);
+  return [v, setV] as const;
+}
 
 const Dashboard = () => {
-  const [rpm, setRpm] = useState(0);
-  const [speed, setSpeed] = useState(0);
-  const [temp, setTemp] = useState(0);
-  const [fuel, setFuel] = useState(0);
+  const [limits, setLimits] = useStored<TempLimits>("limits", DEFAULT_LIMITS);
+  const [fontSize, setFontSize] = useStored("fontSize", 72);
+  const [mode, setMode] = useStored<"ponteiro" | "digital">("mode", "ponteiro");
+  const [sound, setSound] = useStored("sound", true);
+  const [showSettings, setShowSettings] = useState(false);
+  const [data, setData] = useState({ rpm: 850, speed: 0, temp: 60, maf: 3, closedLoop: false });
+  const [conn, setConn] = useState<ElmConnection | null>(null);
+  const [status, setStatus] = useState("Simulação");
+  const simTemp = useRef(60);
 
-  // Simulate live data
+  // Simulação quando não conectado
   useEffect(() => {
-    const interval = setInterval(() => {
-      setRpm(Math.floor(Math.random() * 2000) + 800);
-      setSpeed(Math.floor(Math.random() * 40) + 30);
-      setTemp(Math.floor(Math.random() * 10) + 85);
-      setFuel(Math.floor(Math.random() * 20) + 50);
-    }, 2000);
+    if (conn) return;
+    const id = setInterval(() => {
+      simTemp.current = simTemp.current >= 106 ? 60 : simTemp.current + 0.8;
+      const speed = Math.max(0, Math.round(40 + 30 * Math.sin(Date.now() / 6000)));
+      const rpm = speed < 5 ? 850 : 1500 + speed * 25;
+      setData({ rpm, speed, temp: simTemp.current, maf: rpm / 300, closedLoop: simTemp.current > 75 });
+    }, 700);
+    return () => clearInterval(id);
+  }, [conn]);
 
-    // Initial values
-    setTimeout(() => {
-      setRpm(2400);
-      setSpeed(65);
-      setTemp(92);
-      setFuel(68);
-    }, 500);
+  // Leitura real
+  useEffect(() => {
+    if (!conn) return;
+    let alive = true;
+    (async () => {
+      while (alive) {
+        try { const r = await conn.read(); setData((d) => ({ ...d, ...r })); } catch { /* ignora */ }
+      }
+    })();
+    return () => { alive = false; };
+  }, [conn]);
 
-    return () => clearInterval(interval);
-  }, []);
+  const zone = tempZone(data.temp, limits);
 
-  const errorCodes = [
-    {
-      code: "P0171",
-      description: "Sistema muito pobre (Banco 1) - Mistura ar/combustível abaixo do ideal",
-      severity: "warning" as const,
-      system: "Motor",
-    },
-    {
-      code: "P0420",
-      description: "Eficiência do catalisador abaixo do limite (Banco 1)",
-      severity: "critical" as const,
-      system: "Emissões",
-    },
-    {
-      code: "P0300",
-      description: "Falha de ignição aleatória/múltipla detectada",
-      severity: "warning" as const,
-      system: "Ignição",
-    },
-  ];
+  useEffect(() => {
+    if (!sound || zone !== "critical") return;
+    beep(); const id = setInterval(() => beep(), 600);
+    return () => clearInterval(id);
+  }, [zone, sound]);
 
-  const liveDataItems = [
-    { icon: Thermometer, label: "Temp. Admissão", value: 42, unit: "°C", trend: "stable" as const },
-    { icon: Zap, label: "Tensão Bateria", value: 14.2, unit: "V", trend: "up" as const, variant: "success" as const },
-    { icon: Timer, label: "Tempo Ignição", value: 12.5, unit: "°", trend: "stable" as const },
-    { icon: Wind, label: "Fluxo MAF", value: 8.4, unit: "g/s", trend: "down" as const },
-    { icon: Droplets, label: "Pressão Comb.", value: 380, unit: "kPa", trend: "stable" as const },
-    { icon: Battery, label: "Carga Motor", value: 45, unit: "%", trend: "up" as const },
-  ];
+  const connect = async () => {
+    unlockAudio();
+    if (conn) { conn.disconnect(); setConn(null); setStatus("Simulação"); return; }
+    if (!ElmConnection.supported()) { setStatus("Este navegador não tem Bluetooth – use o Chrome no Android"); return; }
+    try {
+      setStatus("Conectando...");
+      const c = new ElmConnection();
+      c.onDisconnect = () => { setConn(null); setStatus("Desconectado – simulação"); };
+      await c.connect();
+      setConn(c); setStatus("Conectado: " + (c.device?.name ?? "ELM327"));
+    } catch (e) {
+      setStatus("Falha: " + (e as Error).message + " (o mini azul clássico pode não ter Bluetooth LE)");
+    }
+  };
+
+  const lph = litersPerHour(data.maf);
+  const kml = kmPerLiter(data.speed, lph);
+  const inj = injectionMs(data.maf, data.rpm);
+  const color = ZONE_COLOR[zone];
+  const setLimit = (k: keyof TempLimits, d: number) => setLimits({ ...limits, [k]: limits[k] + d });
 
   return (
-    <div className="min-h-screen bg-background bg-grid">
-      <div className="container px-4 py-6">
-        {/* Main Gauges */}
-        <section className="mb-8">
-          <h2 className="font-display text-xs font-semibold text-muted-foreground mb-6 uppercase tracking-[0.2em]">
-            Dados em Tempo Real
-          </h2>
-          
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-6 justify-items-center">
-            <div className="flex flex-col items-center">
-              <GaugeCircular
-                value={rpm}
-                max={8000}
-                label="RPM"
-                unit="x1000"
-                size="lg"
-                variant={rpm > 6000 ? "destructive" : rpm > 4500 ? "warning" : "primary"}
-              />
-            </div>
-            
-            <div className="flex flex-col items-center">
-              <GaugeCircular
-                value={speed}
-                max={240}
-                label="Velocidade"
-                unit="km/h"
-                size="lg"
-                variant="primary"
-              />
-            </div>
-            
-            <div className="flex flex-col items-center">
-              <GaugeCircular
-                value={temp}
-                max={130}
-                label="Temperatura"
-                unit="°C"
-                size="lg"
-                variant={temp > 105 ? "destructive" : temp > 95 ? "warning" : "success"}
-              />
-            </div>
-            
-            <div className="flex flex-col items-center">
-              <GaugeCircular
-                value={fuel}
-                max={100}
-                label="Combustível"
-                unit="%"
-                size="lg"
-                variant={fuel < 20 ? "destructive" : fuel < 35 ? "warning" : "success"}
-              />
-            </div>
-          </div>
-        </section>
+    <div className="min-h-screen bg-background">
+      <div className="container px-3 py-4 space-y-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button onClick={connect} size="lg" variant={conn ? "secondary" : "default"}>
+            {conn ? <BluetoothOff className="mr-2" /> : <Bluetooth className="mr-2" />}
+            {conn ? "Desconectar" : "Conectar OBD2"}
+          </Button>
+          <Button size="lg" variant="outline" onClick={() => setShowSettings((s) => !s)}><Settings2 className="mr-2" />Ajustes</Button>
+          <Button size="lg" variant="outline" onClick={() => { unlockAudio(); setSound(!sound); }} aria-label="Som">
+            {sound ? <Volume2 /> : <VolumeX />}
+          </Button>
+          <span className="text-sm text-muted-foreground">{status}</span>
+        </div>
 
-        {/* Secondary Data Grid */}
-        <section className="mb-8">
-          <h2 className="font-display text-xs font-semibold text-muted-foreground mb-4 uppercase tracking-[0.2em]">
-            Parâmetros do Motor
-          </h2>
-          
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
-            {liveDataItems.map((item, index) => (
-              <div 
-                key={item.label}
-                className="animate-fade-in-up"
-                style={{ animationDelay: `${index * 50}ms` }}
-              >
-                <LiveDataCard {...item} />
+        {showSettings && (
+          <div className="rounded-2xl border border-border bg-card p-4 space-y-5">
+            <div>
+              <p className="font-semibold mb-2">Tamanho dos números: {fontSize}px</p>
+              <div className="flex flex-wrap gap-2 mb-3">
+                {FONT_PRESETS.map((p) => (
+                  <Button key={p.label} variant={fontSize === p.size ? "default" : "outline"} onClick={() => setFontSize(p.size)}>{p.label}</Button>
+                ))}
+              </div>
+              <input type="range" min={FONT_MIN} max={FONT_MAX} value={fontSize} onChange={(e) => setFontSize(+e.target.value)} className="w-full accent-primary" />
+            </div>
+            <div className="flex gap-2">
+              <Button variant={mode === "ponteiro" ? "default" : "outline"} onClick={() => setMode("ponteiro")}>Com ponteiro</Button>
+              <Button variant={mode === "digital" ? "default" : "outline"} onClick={() => setMode("digital")}>Só números</Button>
+            </div>
+            {([["coldUntil", "Azul (frio) até"], ["warnFrom", "Amarelo a partir de"], ["alarmFrom", "Alarme sonoro a partir de"]] as const).map(([k, l]) => (
+              <div key={k} className="flex items-center justify-between gap-2">
+                <span>{l}</span>
+                <div className="flex items-center gap-2">
+                  <Button variant="outline" size="lg" onClick={() => setLimit(k, -1)}>−</Button>
+                  <span className="font-display text-2xl w-20 text-center">{limits[k]}°C</span>
+                  <Button variant="outline" size="lg" onClick={() => setLimit(k, 1)}>+</Button>
+                </div>
               </div>
             ))}
+            <Button variant="ghost" onClick={() => setLimits(DEFAULT_LIMITS)}>Voltar ao padrão (Logan)</Button>
           </div>
-        </section>
+        )}
 
-        {/* Bottom Section */}
-        <div className="grid lg:grid-cols-3 gap-6">
-          {/* Error Codes */}
-          <div className="lg:col-span-2">
-            <h2 className="font-display text-xs font-semibold text-muted-foreground mb-4 uppercase tracking-[0.2em]">
-              Códigos de Falha (DTC)
-            </h2>
-            
-            <div className="space-y-3">
-              {errorCodes.map((error, index) => (
-                <div 
-                  key={error.code}
-                  className="animate-fade-in-up"
-                  style={{ animationDelay: `${index * 100}ms` }}
-                >
-                  <ErrorCodeCard 
-                    error={error} 
-                    onClear={() => console.log(`Clear ${error.code}`)}
-                  />
-                </div>
-              ))}
-            </div>
+        <div className="text-center font-display text-xl font-bold tracking-wider" style={{ color }}>{ZONE_TEXT[zone]}</div>
 
-            {errorCodes.length > 0 && (
-              <button className="mt-4 w-full py-3 px-4 rounded-lg bg-destructive/10 border border-destructive/30 text-destructive font-medium text-sm hover:bg-destructive/20 transition-colors">
-                Limpar Todos os Códigos
-              </button>
-            )}
+        <div className="grid gap-4 md:grid-cols-2">
+          <BigGauge label="Temperatura" unit="°C" value={data.temp} min={40} max={120} majorStep={10} minorStep={2} color={color} fontSize={fontSize} mode={mode} blink={zone === "critical"} />
+          <BigGauge label="Tempo de injeção (estimado)" unit="ms" value={inj} min={0} max={10} majorStep={1} minorStep={0.5} decimals={1} color="hsl(var(--primary))" fontSize={fontSize} mode={mode} />
+          <BigGauge label="Velocidade" unit="km/h" value={data.speed} min={0} max={200} majorStep={20} minorStep={5} color="hsl(var(--primary))" fontSize={fontSize} mode={mode} />
+          <BigGauge label="Rotação" unit="RPM" value={data.rpm} min={0} max={7000} majorStep={1000} minorStep={250} color="hsl(var(--primary))" fontSize={fontSize} mode={mode} />
+        </div>
+
+        <div className="grid gap-4 grid-cols-2">
+          <div className="rounded-2xl border border-border bg-card p-4 text-center">
+            <p className="text-muted-foreground uppercase text-sm">{kml ? "Consumo km/L" : "Consumo parado L/h"}</p>
+            <p className="font-display font-bold text-primary" style={{ fontSize: fontSize * 0.7 }}>{kml ? kml.toFixed(1) : lph.toFixed(2)}</p>
           </div>
-
-          {/* Vehicle Info */}
-          <div className="animate-fade-in-up" style={{ animationDelay: "300ms" }}>
-            <VehicleInfo />
+          <div className="rounded-2xl border border-border bg-card p-4 text-center flex flex-col justify-center">
+            <p className="text-muted-foreground uppercase text-sm">Injeção</p>
+            <p className="font-display text-xl font-bold" style={{ color: data.closedLoop ? "hsl(var(--success))" : "hsl(var(--cold))" }}>
+              {data.closedLoop ? "MALHA FECHADA – econômico" : "MALHA ABERTA – fase fria (rica)"}
+            </p>
           </div>
         </div>
       </div>
     </div>
   );
 };
-
 export default Dashboard;

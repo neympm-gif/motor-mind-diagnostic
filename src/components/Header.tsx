@@ -1,5 +1,4 @@
 import { Settings, Activity, Menu } from "lucide-react";
-import ConnectionStatus from "./ConnectionStatus";
 
 interface HeaderProps {
   isConnected: boolean;
@@ -30,11 +29,6 @@ const Header = ({ isConnected }: HeaderProps) => {
         </div>
 
         <div className="flex items-center gap-4">
-          <ConnectionStatus 
-            isConnected={isConnected} 
-            connectionType="bluetooth" 
-            deviceName="ELM327 V2.1"
-          />
           
           <button className="p-2 rounded-lg hover:bg-muted transition-colors border border-border">
             <Settings className="w-5 h-5 text-muted-foreground hover:text-foreground transition-colors" />
