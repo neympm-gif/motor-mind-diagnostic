@@ -7,10 +7,12 @@ const SERVICES = [
 ];
 
 export interface ObdReading {
-  rpm?: number; speed?: number; temp?: number; maf?: number; closedLoop?: boolean;
+  rpm?: number; speed?: number; temp?: number; maf?: number; closedLoop?: boolean; decelCut?: boolean;
 }
 
 export class ElmConnection {
+  private server?: BluetoothRemoteGATTServer;
+  private notify?: BluetoothRemoteGATTCharacteristic;
   private write?: BluetoothRemoteGATTCharacteristic;
   private buffer = "";
   private resolver?: (s: string) => void;
@@ -21,15 +23,31 @@ export class ElmConnection {
     return typeof navigator !== "undefined" && "bluetooth" in navigator;
   }
 
-  async connect() {
+  /** Tenta reconectar ao último leitor usado, sem abrir a lista (quando o Chrome permitir). */
+  static async lastDevice(): Promise<BluetoothDevice | undefined> {
+    const bt = (navigator as Navigator & { bluetooth: Bluetooth & { getDevices?: () => Promise<BluetoothDevice[]> } }).bluetooth;
+    if (!bt?.getDevices) return undefined;
+    const id = localStorage.getItem("lastObdId");
+    const list = await bt.getDevices();
+    return list.find((d) => d.id === id) ?? list[0];
+  }
+
+  async connect(known?: BluetoothDevice) {
     const nav = navigator as Navigator & { bluetooth: Bluetooth };
-    this.device = await nav.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: SERVICES });
+    this.device = known ?? await nav.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: SERVICES });
+    localStorage.setItem("lastObdId", this.device.id);
     this.device.addEventListener("gattserverdisconnected", () => this.onDisconnect?.());
-    const server = await this.device.gatt!.connect();
+    // Se o leitor ficou "preso" na sessão anterior, solta e tenta de novo
+    if (this.device.gatt!.connected) this.device.gatt!.disconnect();
+    let server: BluetoothRemoteGATTServer | undefined;
+    for (let i = 0; i < 3 && !server; i++) {
+      try { server = await this.device.gatt!.connect(); } catch (e) { if (i === 2) throw e; await new Promise((r) => setTimeout(r, 800)); }
+    }
+    this.server = server!;
     let notify: BluetoothRemoteGATTCharacteristic | undefined;
     for (const uuid of SERVICES) {
       try {
-        const svc = await server.getPrimaryService(uuid);
+        const svc = await this.server!.getPrimaryService(uuid);
         for (const c of await svc.getCharacteristics()) {
           if (!notify && (c.properties.notify || c.properties.indicate)) notify = c;
           if (!this.write && (c.properties.write || c.properties.writeWithoutResponse)) this.write = c;
@@ -38,6 +56,7 @@ export class ElmConnection {
       } catch { /* serviço não existe neste adaptador */ }
     }
     if (!notify || !this.write) throw new Error("Adaptador sem canal BLE compatível");
+    this.notify = notify;
     await notify.startNotifications();
     notify.addEventListener("characteristicvaluechanged", (e) => {
       const v = (e.target as BluetoothRemoteGATTCharacteristic).value!;
@@ -48,7 +67,7 @@ export class ElmConnection {
         this.resolver?.(out);
       }
     });
-    for (const cmd of ["ATZ", "ATE0", "ATL0", "ATS0", "ATH0", "ATSP0"]) await this.send(cmd);
+    for (const cmd of ["ATWS", "ATE0", "ATL0", "ATS0", "ATH0", "ATSP0"]) await this.send(cmd);
   }
 
   send(cmd: string, timeout = 2500): Promise<string> {
@@ -75,9 +94,15 @@ export class ElmConnection {
     const sp = await this.pid("0D"); if (sp) out.speed = sp[0];
     const tp = await this.pid("05"); if (tp) out.temp = tp[0] - 40;
     const maf = await this.pid("10"); if (maf && maf.length >= 2) out.maf = (maf[0] * 256 + maf[1]) / 100;
-    const fs = await this.pid("03"); if (fs) out.closedLoop = (fs[0] & 0x02) === 0x02;
+    const fs = await this.pid("03"); if (fs) { out.closedLoop = (fs[0] & 0x02) === 0x02; out.decelCut = (fs[0] & 0x04) === 0x04; }
     return out;
   }
 
-  disconnect() { this.device?.gatt?.disconnect(); }
+  /** Desconexão limpa: para leituras, reseta o leitor e solta o Bluetooth. */
+  async disconnect() {
+    const d = this.device; this.onDisconnect = undefined;
+    try { if (this.write) await this.send("ATPC", 800); } catch { /* ok */ }
+    try { await this.notify?.stopNotifications(); } catch { /* ok */ }
+    d?.gatt?.disconnect();
+  }
 }

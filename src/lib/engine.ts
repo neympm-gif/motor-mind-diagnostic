@@ -35,6 +35,25 @@ export function injectionMs(mafGs: number, rpm: number, cylinders = 4, injectorG
   return (gramsPerInj / (injectorGperMin / 60)) * 1000;
 }
 
+/** Cut-off: ECU cortou o combustível (desaceleração engrenada, pé fora). */
+export function isCutOff(speed: number, rpm: number, mafGs: number, decelFlag = false): boolean {
+  if (decelFlag) return true;
+  return speed > 20 && rpm > 1300 && mafGs < rpm / 1000; // ar mínimo com giro alto
+}
+
+/** Alerta de velocidade: true quando passa do limite escolhido. */
+export function overSpeed(speed: number, limit: number, enabled: boolean): boolean {
+  return enabled && speed > limit;
+}
+
+/** Move um item da lista para cima (-1) ou para baixo (+1). */
+export function moveItem<T>(list: T[], index: number, dir: -1 | 1): T[] {
+  const j = index + dir;
+  if (j < 0 || j >= list.length) return list;
+  const out = [...list]; [out[index], out[j]] = [out[j], out[index]];
+  return out;
+}
+
 export const FONT_PRESETS = [
   { label: "Vista normal", size: 44 },
   { label: "Óculos 2 graus", size: 72 },
