@@ -3,7 +3,8 @@
 - [x] Subir/descer mostradores
 - [x] Cut-off 0.0 ms + amortecimento da injeção
 - [x] Alerta de velocidade (radar) ajustável
-- [ ] Empacotar como APK Android (alarme em 2º plano)
+- [x] App instalável pelo Chrome (ícone na tela inicial)
+- [ ] Empacotar como APK Android (alarme em 2º plano) — adiado pelo usuário
 - [ ] Grade de sensores (bateria, MAP...)
 - [ ] Aba de gastos (combustível, R$/km, manutenções)
 - [ ] Janela flutuante
