@@ -5,76 +5,99 @@ const SERVICES = [
   "e7810a71-73ae-499d-8c15-faa9aef0c3f2",
   "000018f0-0000-1000-8000-00805f9b34fb",
 ];
+const READER_PREFIXES = ["OBD", "obd", "Obd", "ELM", "elm", "Vgate", "vLink", "VLINK", "Viecar", "VEEPEAK", "Veepeak", "CARISTA", "Carista"];
+export const READER_FILTERS: BluetoothLEScanFilter[] = READER_PREFIXES.map((namePrefix) => ({ namePrefix }));
+
+export function parseVin(response: string): string | undefined {
+  const hex = response.toUpperCase().replace(/^\s*\d+:/gm, "").replace(/\s/g, "");
+  const start = hex.indexOf("4902");
+  if (start < 0) return undefined;
+  const payload = hex.slice(start).replace(/4902[0-9A-F]{2}/g, "");
+  let decoded = "";
+  for (let i = 0; i + 1 < payload.length; i += 2) {
+    const byte = Number.parseInt(payload.slice(i, i + 2), 16);
+    if (byte) decoded += String.fromCharCode(byte);
+  }
+  return decoded.match(/[A-HJ-NPR-Z0-9]{17}/)?.[0];
+}
 
 export interface ObdReading {
   rpm?: number; speed?: number; temp?: number; maf?: number; closedLoop?: boolean; decelCut?: boolean;
 }
 
 export class ElmConnection {
-  private server?: BluetoothRemoteGATTServer;
   private notify?: BluetoothRemoteGATTCharacteristic;
   private write?: BluetoothRemoteGATTCharacteristic;
   private buffer = "";
   private resolver?: (s: string) => void;
   device?: BluetoothDevice;
+  vin?: string;
   onDisconnect?: () => void;
+  private handleDisconnect = () => { this.resolver?.(""); this.onDisconnect?.(); };
+  private handleNotification = (event: Event) => {
+    const value = (event.target as BluetoothRemoteGATTCharacteristic).value;
+    if (!value) return;
+    this.buffer += new TextDecoder().decode(value);
+    if (this.buffer.includes(">")) {
+      const out = this.buffer.replace(/>/g, "").trim();
+      this.buffer = "";
+      this.resolver?.(out);
+    }
+  };
 
-  static supported() {
-    return typeof navigator !== "undefined" && "bluetooth" in navigator;
-  }
+  static supported() { return typeof navigator !== "undefined" && "bluetooth" in navigator; }
 
-  /** Tenta reconectar ao último leitor usado, sem abrir a lista (quando o Chrome permitir). */
+  /** Retoma somente o leitor autorizado e usado com sucesso, nunca outro aparelho. */
   static async lastDevice(): Promise<BluetoothDevice | undefined> {
-    const bt = (navigator as Navigator & { bluetooth: Bluetooth & { getDevices?: () => Promise<BluetoothDevice[]> } }).bluetooth;
-    if (!bt?.getDevices) return undefined;
+    if (!this.supported()) return undefined;
+    const bt = navigator.bluetooth as Bluetooth & { getDevices?: () => Promise<BluetoothDevice[]> };
     const id = localStorage.getItem("lastObdId");
-    const list = await bt.getDevices();
-    return list.find((d) => d.id === id) ?? list[0];
+    if (!id || !bt.getDevices) return undefined;
+    return (await bt.getDevices()).find((d) => d.id === id);
   }
 
   async connect(known?: BluetoothDevice) {
-    const nav = navigator as Navigator & { bluetooth: Bluetooth };
-    this.device = known ?? await nav.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: SERVICES });
-    localStorage.setItem("lastObdId", this.device.id);
-    this.device.addEventListener("gattserverdisconnected", () => this.onDisconnect?.());
-    // Se o leitor ficou "preso" na sessão anterior, solta e tenta de novo
-    if (this.device.gatt!.connected) this.device.gatt!.disconnect();
+    this.device = known ?? await navigator.bluetooth.requestDevice({ filters: READER_FILTERS, optionalServices: SERVICES });
+    const gatt = this.device.gatt;
+    if (!gatt) throw new Error("Leitor sem Bluetooth BLE compatível");
     let server: BluetoothRemoteGATTServer | undefined;
     for (let i = 0; i < 3 && !server; i++) {
-      try { server = await this.device.gatt!.connect(); } catch (e) { if (i === 2) throw e; await new Promise((r) => setTimeout(r, 800)); }
+      try { server = await gatt.connect(); }
+      catch (error) { if (i === 2) throw error; await new Promise((r) => setTimeout(r, 800)); }
     }
-    this.server = server!;
-    let notify: BluetoothRemoteGATTCharacteristic | undefined;
+    if (!server) throw new Error("Não foi possível conectar ao leitor");
     for (const uuid of SERVICES) {
       try {
-        const svc = await this.server!.getPrimaryService(uuid);
-        for (const c of await svc.getCharacteristics()) {
-          if (!notify && (c.properties.notify || c.properties.indicate)) notify = c;
+        const service = await server.getPrimaryService(uuid);
+        for (const c of await service.getCharacteristics()) {
+          if (!this.notify && (c.properties.notify || c.properties.indicate)) this.notify = c;
           if (!this.write && (c.properties.write || c.properties.writeWithoutResponse)) this.write = c;
         }
-        if (notify && this.write) break;
+        if (this.notify && this.write) break;
       } catch { /* serviço não existe neste adaptador */ }
     }
-    if (!notify || !this.write) throw new Error("Adaptador sem canal BLE compatível");
-    this.notify = notify;
-    await notify.startNotifications();
-    notify.addEventListener("characteristicvaluechanged", (e) => {
-      const v = (e.target as BluetoothRemoteGATTCharacteristic).value!;
-      this.buffer += new TextDecoder().decode(v);
-      if (this.buffer.includes(">")) {
-        const out = this.buffer.replace(/>/g, "").trim();
-        this.buffer = "";
-        this.resolver?.(out);
-      }
-    });
+    if (!this.notify || !this.write) throw new Error("Adaptador sem canal BLE compatível");
+    this.notify.addEventListener("characteristicvaluechanged", this.handleNotification);
+    await this.notify.startNotifications();
     for (const cmd of ["ATWS", "ATE0", "ATL0", "ATS0", "ATH0", "ATSP0"]) await this.send(cmd);
+    const response = await this.send("0100", 5000);
+    if (!/4100/i.test(response.replace(/\s/g, ""))) throw new Error("Leitor conectado, mas a central não respondeu; confira a chave do carro");
+    this.vin = parseVin(await this.send("0902", 3000));
+    localStorage.setItem("lastObdId", this.device.id);
+    this.device.addEventListener("gattserverdisconnected", this.handleDisconnect);
   }
 
   send(cmd: string, timeout = 2500): Promise<string> {
+    const write = this.write;
+    if (!write || !this.device?.gatt?.connected) return Promise.resolve("");
     return new Promise((resolve) => {
-      const t = setTimeout(() => resolve(""), timeout);
-      this.resolver = (s) => { clearTimeout(t); resolve(s); };
-      this.write!.writeValue(new TextEncoder().encode(cmd + "\r"));
+      this.buffer = "";
+      const finish = (value: string) => { clearTimeout(timer); this.resolver = undefined; resolve(value); };
+      const timer = setTimeout(() => finish(""), timeout);
+      this.resolver = finish;
+      const bytes = new TextEncoder().encode(cmd + "\r");
+      const operation = write.properties.write ? write.writeValueWithResponse(bytes) : write.writeValueWithoutResponse(bytes);
+      operation.catch(() => finish(""));
     });
   }
 
@@ -84,8 +107,12 @@ export class ElmConnection {
     if (i < 0) return null;
     const hex = r.slice(i + 4);
     const bytes: number[] = [];
-    for (let k = 0; k + 1 < hex.length; k += 2) bytes.push(parseInt(hex.slice(k, k + 2), 16));
-    return bytes;
+    for (let k = 0; k + 1 < hex.length; k += 2) {
+      const byte = parseInt(hex.slice(k, k + 2), 16);
+      if (!Number.isFinite(byte)) break;
+      bytes.push(byte);
+    }
+    return bytes.length ? bytes : null;
   }
 
   async read(): Promise<ObdReading> {
@@ -98,11 +125,13 @@ export class ElmConnection {
     return out;
   }
 
-  /** Desconexão limpa: para leituras, reseta o leitor e solta o Bluetooth. */
+  /** Solta o canal BLE sem enviar comandos concorrentes à leitura em andamento. */
   async disconnect() {
-    const d = this.device; this.onDisconnect = undefined;
-    try { if (this.write) await this.send("ATPC", 800); } catch { /* ok */ }
-    try { await this.notify?.stopNotifications(); } catch { /* ok */ }
-    d?.gatt?.disconnect();
+    this.onDisconnect = undefined;
+    this.device?.removeEventListener("gattserverdisconnected", this.handleDisconnect);
+    this.notify?.removeEventListener("characteristicvaluechanged", this.handleNotification);
+    this.resolver?.("");
+    try { await this.notify?.stopNotifications(); } catch { /* leitor já desligado */ }
+    this.device?.gatt?.disconnect();
   }
 }

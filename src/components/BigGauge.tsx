@@ -1,7 +1,7 @@
 interface Props {
   value: number; min: number; max: number; label: string; unit: string;
   color: string; fontSize: number; mode: "ponteiro" | "digital"; blink?: boolean;
-  majorStep: number; minorStep: number; decimals?: number;
+  majorStep: number; minorStep: number; decimals?: number; available?: boolean;
 }
 
 const START = 135, SWEEP = 270;
@@ -10,8 +10,8 @@ const polar = (r: number, deg: number) => {
   return [150 + r * Math.cos(a), 150 + r * Math.sin(a)];
 };
 
-const BigGauge = ({ value, min, max, label, unit, color, fontSize, mode, blink, majorStep, minorStep, decimals = 0 }: Props) => {
-  const clamped = Math.min(max, Math.max(min, value));
+const BigGauge = ({ value, min, max, label, unit, color, fontSize, mode, blink, majorStep, minorStep, decimals = 0, available = true }: Props) => {
+  const clamped = available ? Math.min(max, Math.max(min, value)) : min;
   const angle = START + ((clamped - min) / (max - min)) * SWEEP;
   const ticks: JSX.Element[] = [];
   for (let v = min; v <= max + 0.001; v += minorStep) {
@@ -32,23 +32,23 @@ const BigGauge = ({ value, min, max, label, unit, color, fontSize, mode, blink, 
 
   return (
     <div className={`rounded-2xl border-2 bg-card p-3 flex flex-col items-center ${blink ? "animate-pulse" : ""}`} style={{ borderColor: color, boxShadow: `0 0 24px ${color}55` }}>
-      <span className="font-display text-sm tracking-[0.2em] uppercase text-muted-foreground">{label}</span>
+      <span className="font-display text-sm tracking-normal uppercase text-muted-foreground w-full px-16 min-h-10 flex items-center justify-center text-center break-words leading-snug">{label}</span>
       {mode === "ponteiro" ? (
         <div className="relative w-full max-w-[340px] aspect-square">
           <svg viewBox="0 0 300 300" className="w-full h-full">
             {ticks}
             {angle > START && <path d={`M ${sx} ${sy} A 132 132 0 ${large} 1 ${ex} ${ey}`} fill="none" stroke={color} strokeWidth="8" strokeLinecap="round" />}
-            <line x1="150" y1="150" x2={nx} y2={ny} stroke={color} strokeWidth="4" strokeLinecap="round" style={{ transition: "all .4s" }} />
+            {available && <line x1="150" y1="150" x2={nx} y2={ny} stroke={color} strokeWidth="4" strokeLinecap="round" style={{ transition: "all .4s" }} />}
             <circle cx="150" cy="150" r="7" fill={color} />
           </svg>
           <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-            <span className="font-display font-bold leading-none" style={{ fontSize: Math.min(fontSize, 110), color }}>{value.toFixed(decimals)}</span>
+            <span className="font-display font-bold leading-none" style={{ fontSize: Math.min(fontSize, 110), color }}>{available ? value.toFixed(decimals) : "—"}</span>
             <span className="text-muted-foreground text-lg">{unit}</span>
           </div>
         </div>
       ) : (
         <div className="py-4 flex flex-col items-center">
-          <span className="font-display font-bold leading-none" style={{ fontSize, color }}>{value.toFixed(decimals)}</span>
+          <span className="font-display font-bold leading-none" style={{ fontSize, color }}>{available ? value.toFixed(decimals) : "—"}</span>
           <span className="text-muted-foreground text-xl">{unit}</span>
         </div>
       )}

@@ -1,0 +1,49 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import Dashboard from "./Dashboard";
+
+const fake = vi.hoisted(() => ({ speed: 60, disconnect: vi.fn(), beep: vi.fn() }));
+vi.mock("@/lib/alarm", () => ({ beep: fake.beep, unlockAudio: vi.fn() }));
+vi.mock("@/lib/obd", () => ({ ElmConnection: class {
+  static supported() { return true; }
+  static async lastDevice() { return undefined; }
+  device = { id: "reader", name: "OBDLE" };
+  vin = "VF1BBBBBB12345678";
+  async connect() {}
+  async read() { return { rpm: 2000, speed: fake.speed, temp: 90, maf: 3, closedLoop: true }; }
+  disconnect = fake.disconnect;
+} }));
+
+beforeEach(() => { localStorage.clear(); fake.speed = 60; vi.clearAllMocks(); });
+afterEach(cleanup);
+
+describe("protecões do painel", () => {
+  it("sem leitor não simula nem apita, mesmo com limite de alarme baixo", async () => {
+    localStorage.setItem("limits", JSON.stringify({ coldUntil: 75, warnFrom: 80, alarmFrom: 85 }));
+    render(<Dashboard />);
+    fireEvent.click(screen.getByRole("button", { name: "Ajustes" }));
+    expect(screen.getByRole("switch", { name: "Modo simulação" })).not.toBeChecked();
+    await act(async () => { await new Promise((r) => setTimeout(r, 800)); });
+    expect(fake.beep).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("switch", { name: "Modo simulação" }));
+    expect(screen.getByRole("switch", { name: "Modo simulação" })).toBeChecked();
+  });
+  it("não desconecta em movimento; exige confirmação parado e cancelar mantém a leitura", async () => {
+    render(<Dashboard />);
+    fireEvent.click(screen.getByRole("button", { name: "Conectar OBD2" }));
+    await screen.findByText("Conectado: OBDLE");
+    expect(screen.getByRole("button", { name: /^Conectado$/ })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Ajustes" }));
+    expect(screen.getByRole("button", { name: "Desconectar leitor" })).toBeDisabled();
+    fake.speed = 0;
+    await waitFor(() => expect(screen.getByRole("button", { name: "Desconectar leitor" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Desconectar leitor" }));
+    expect(fake.disconnect).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Manter conectado" }));
+    expect(fake.disconnect).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Desconectar leitor" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirmar desconexão" }));
+    await screen.findByText("Desconectado com segurança");
+    expect(fake.disconnect).toHaveBeenCalledTimes(1);
+  });
+});
