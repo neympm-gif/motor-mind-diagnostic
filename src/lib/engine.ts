@@ -1,4 +1,6 @@
 export type TempZone = "cold" | "normal" | "warn" | "critical";
+export type FuelType = "gasolina" | "etanol";
+export type SensorKey = "temp" | "inj" | "speed" | "rpm" | "voltage" | "throttle" | "consumption";
 
 export interface TempLimits {
   coldUntil: number; // abaixo disso: azul
@@ -6,7 +8,29 @@ export interface TempLimits {
   alarmFrom: number; // a partir disso: vermelho piscando + som
 }
 
+export interface EngineCalibration {
+  cylinders: 3 | 4;
+  fuel: FuelType;
+  consumptionFactor: number; // multiplicador de ajuste fino (0.50 a 1.50)
+}
+
 export const DEFAULT_LIMITS: TempLimits = { coldUntil: 75, warnFrom: 96, alarmFrom: 102 };
+export const DEFAULT_CALIBRATION: EngineCalibration = { cylinders: 3, fuel: "gasolina", consumptionFactor: 1 };
+export const FUEL_SPECS: Record<FuelType, { label: string; afr: number; density: number }> = {
+  gasolina: { label: "Gasolina (E27)", afr: 13.2, density: 755 },
+  etanol: { label: "Etanol", afr: 9.0, density: 789 },
+};
+export const ALL_SENSORS: { key: SensorKey; label: string }[] = [
+  { key: "temp", label: "Temperatura" },
+  { key: "inj", label: "Tempo de injeção" },
+  { key: "speed", label: "Velocidade" },
+  { key: "rpm", label: "Rotação (RPM)" },
+  { key: "voltage", label: "Bateria (V)" },
+  { key: "throttle", label: "Borboleta (%)" },
+  { key: "consumption", label: "Consumo" },
+];
+export const DEFAULT_ORDER: SensorKey[] = ALL_SENSORS.map((s) => s.key);
+export const DEFAULT_VISIBLE: SensorKey[] = ["temp", "inj", "speed", "rpm", "voltage", "throttle"];
 
 export function tempZone(t: number, l: TempLimits): TempZone {
   if (t >= l.alarmFrom) return "critical";
@@ -15,9 +39,10 @@ export function tempZone(t: number, l: TempLimits): TempZone {
   return "normal";
 }
 
-/** Consumo em L/h a partir do fluxo de ar MAF (g/s), gasolina (AFR 14.7, densidade 740 g/L). */
-export function litersPerHour(mafGs: number, afr = 14.7): number {
-  return (mafGs / afr / 740) * 3600;
+/** Consumo em L/h a partir do fluxo de ar MAF (g/s), AFR, densidade (g/L) e fator de calibração. */
+export function litersPerHour(mafGs: number, afr = 14.7, density = 740, factor = 1): number {
+  if (mafGs <= 0) return 0;
+  return (mafGs / afr / density) * 3600 * factor;
 }
 
 /** km/L a partir de velocidade e L/h; null quando parado. */
@@ -36,9 +61,43 @@ export function injectionMs(mafGs: number, rpm: number, cylinders = 4, injectorG
 }
 
 /** Cut-off: ECU cortou o combustível (desaceleração engrenada, pé fora). */
-export function isCutOff(speed: number, rpm: number, mafGs: number, decelFlag = false): boolean {
+export function isCutOff(speed: number, rpm: number, mafGs: number, decelFlag = false, throttle?: number): boolean {
   if (decelFlag) return true;
+  if (speed > 15 && rpm > 1250 && throttle !== undefined && throttle <= 14) return true;
   return speed > 20 && rpm > 1300 && mafGs < rpm / 1000; // ar mínimo com giro alto
+}
+
+/** Cor da bateria: alerta abaixo de 12.2V ou acima de 14.7V. */
+export function voltageColor(volts: number): string {
+  if (volts < 11.8 || volts > 15.0) return "hsl(var(--destructive))";
+  if (volts < 12.2 || volts > 14.7) return "hsl(var(--warning))";
+  if (volts >= 13.2) return "hsl(var(--success))";
+  return "hsl(var(--primary))";
+}
+
+/** Mantém ordem salva e adiciona sensores novos que ainda não estavam na lista. */
+export function syncSensorOrder(saved: string[]): SensorKey[] {
+  const valid = saved.filter((k): k is SensorKey => DEFAULT_ORDER.includes(k as SensorKey));
+  const missing = DEFAULT_ORDER.filter((k) => !valid.includes(k));
+  return [...valid, ...missing];
+}
+
+/** Alterna exibição de um sensor, mantendo pelo menos 1 item visível no painel. */
+export function toggleVisibleSensor(visible: SensorKey[], key: SensorKey): SensorKey[] {
+  if (visible.includes(key)) return visible.length > 1 ? visible.filter((k) => k !== key) : visible;
+  return [...visible, key];
+}
+
+/** Move um sensor visível para cima/baixo na ordem global, pulando itens ocultos. */
+export function moveVisibleItem(order: SensorKey[], visible: SensorKey[], key: SensorKey, dir: -1 | 1): SensorKey[] {
+  const shown = order.filter((k) => visible.includes(k));
+  const pos = shown.indexOf(key);
+  const target = shown[pos + dir];
+  if (pos < 0 || !target) return order;
+  const i = order.indexOf(key), j = order.indexOf(target);
+  const out = [...order];
+  [out[i], out[j]] = [out[j], out[i]];
+  return out;
 }
 
 /** Alerta de velocidade: true quando passa do limite escolhido. */

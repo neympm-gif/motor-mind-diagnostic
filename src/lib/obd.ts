@@ -21,8 +21,15 @@ export function parseVin(response: string): string | undefined {
   return decoded.match(/[A-HJ-NPR-Z0-9]{17}/)?.[0];
 }
 
+export function parseVoltage(response: string): number | undefined {
+  const match = response.match(/(\d{1,2}\.\d{1,2})\s*V?/i);
+  if (!match?.[1]) return undefined;
+  const volts = Number.parseFloat(match[1]);
+  return volts >= 5 && volts <= 20 ? volts : undefined;
+}
+
 export interface ObdReading {
-  rpm?: number; speed?: number; temp?: number; maf?: number; closedLoop?: boolean; decelCut?: boolean;
+  rpm?: number; speed?: number; temp?: number; maf?: number; throttle?: number; voltage?: number; closedLoop?: boolean; decelCut?: boolean;
 }
 
 export class ElmConnection {
@@ -121,7 +128,9 @@ export class ElmConnection {
     const sp = await this.pid("0D"); if (sp) out.speed = sp[0];
     const tp = await this.pid("05"); if (tp) out.temp = tp[0] - 40;
     const maf = await this.pid("10"); if (maf && maf.length >= 2) out.maf = (maf[0] * 256 + maf[1]) / 100;
+    const thr = await this.pid("11"); if (thr) out.throttle = (thr[0] * 100) / 255;
     const fs = await this.pid("03"); if (fs) { out.closedLoop = (fs[0] & 0x02) === 0x02; out.decelCut = (fs[0] & 0x04) === 0x04; }
+    const volt = parseVoltage(await this.send("ATRV")); if (volt !== undefined) out.voltage = volt;
     return out;
   }
 
