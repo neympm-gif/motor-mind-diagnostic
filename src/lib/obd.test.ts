@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ElmConnection, READER_FILTERS, parseVin } from "./obd";
+import { ElmConnection, READER_FILTERS, parseVin, parseVoltage } from "./obd";
 
 afterEach(() => { localStorage.clear(); vi.unstubAllGlobals(); });
 
@@ -30,4 +30,11 @@ describe("identificação sem adivinhação", () => {
   it("decodifica chassi retornado em modo 09", () => expect(parseVin("490201" + hex)).toBe(vin));
   it("decodifica resposta com linhas numeradas", () => expect(parseVin("014\n0: 490201" + hex.slice(0, 8) + "\n1: " + hex.slice(8))).toBe(vin));
   it("não inventa identificação se central não suporta VIN", () => expect(parseVin("NO DATA")).toBeUndefined());
+});
+
+describe("tensão da bateria (ATRV)", () => {
+  it("lê voltagem com unidade", () => expect(parseVoltage("14.2V")).toBe(14.2));
+  it("lê voltagem com espaço", () => expect(parseVoltage("12.6 V")).toBe(12.6));
+  it("ignora resposta sem dado", () => expect(parseVoltage("NO DATA")).toBeUndefined());
+  it("ignora leitura fora da faixa automotiva", () => expect(parseVoltage("2.1V")).toBeUndefined());
 });

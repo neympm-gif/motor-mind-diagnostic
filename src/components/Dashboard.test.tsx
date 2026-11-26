@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Dashboard from "./Dashboard";
 
-const fake = vi.hoisted(() => ({ speed: 60, disconnect: vi.fn(), beep: vi.fn() }));
+const fake = vi.hoisted(() => ({ speed: 60, throttle: 25, voltage: 14.2, disconnect: vi.fn(), beep: vi.fn() }));
 vi.mock("@/lib/alarm", () => ({ beep: fake.beep, unlockAudio: vi.fn() }));
 vi.mock("@/lib/obd", () => ({ ElmConnection: class {
   static supported() { return true; }
@@ -10,11 +10,11 @@ vi.mock("@/lib/obd", () => ({ ElmConnection: class {
   device = { id: "reader", name: "OBDLE" };
   vin = "VF1BBBBBB12345678";
   async connect() {}
-  async read() { return { rpm: 2000, speed: fake.speed, temp: 90, maf: 3, closedLoop: true }; }
+  async read() { return { rpm: 2000, speed: fake.speed, temp: 90, maf: 3, throttle: fake.throttle, voltage: fake.voltage, closedLoop: true }; }
   disconnect = fake.disconnect;
 } }));
 
-beforeEach(() => { localStorage.clear(); fake.speed = 60; vi.clearAllMocks(); });
+beforeEach(() => { localStorage.clear(); fake.speed = 60; fake.throttle = 25; fake.voltage = 14.2; vi.clearAllMocks(); });
 afterEach(cleanup);
 
 describe("protecões do painel", () => {
@@ -45,5 +45,18 @@ describe("protecões do painel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Confirmar desconexão" }));
     await screen.findByText("Desconectado com segurança");
     expect(fake.disconnect).toHaveBeenCalledTimes(1);
+  });
+  it("permite escolher quais itens ver ao mesmo tempo e mostra bateria e cut-off 0.0 ms", async () => {
+    render(<Dashboard />);
+    fireEvent.click(screen.getByRole("button", { name: "Conectar OBD2" }));
+    await screen.findByText("14.2");
+    fake.throttle = 11;
+    await screen.findByText("Injeção – CUT-OFF (corte)");
+    expect(screen.getByText("0.0")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^Itens/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Consumo" }));
+    expect(screen.getByText("Consumo – CUT-OFF")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Velocidade" }));
+    expect(screen.queryByText("Velocidade", { selector: "span" })).not.toBeInTheDocument();
   });
 });
