@@ -1,6 +1,6 @@
 export type TempZone = "cold" | "normal" | "warn" | "critical";
 export type FuelType = "gasolina" | "etanol";
-export type SensorKey = "temp" | "inj" | "speed" | "rpm" | "voltage" | "throttle" | "consumption";
+export type SensorKey = "temp" | "inj" | "speed" | "rpm" | "voltage" | "throttle" | "consumption" | "map" | "iat" | "timing" | "load";
 
 export interface TempLimits {
   coldUntil: number; // abaixo disso: azul
@@ -12,10 +12,11 @@ export interface EngineCalibration {
   cylinders: 3 | 4;
   fuel: FuelType;
   consumptionFactor: number; // multiplicador de ajuste fino (0.50 a 1.50)
+  voltageOffset?: number; // compensação de voltagem do leitor (-3.0 a +3.0 V)
 }
 
 export const DEFAULT_LIMITS: TempLimits = { coldUntil: 75, warnFrom: 96, alarmFrom: 102 };
-export const DEFAULT_CALIBRATION: EngineCalibration = { cylinders: 3, fuel: "gasolina", consumptionFactor: 1 };
+export const DEFAULT_CALIBRATION: EngineCalibration = { cylinders: 3, fuel: "gasolina", consumptionFactor: 1, voltageOffset: 0 };
 export const FUEL_SPECS: Record<FuelType, { label: string; afr: number; density: number }> = {
   gasolina: { label: "Gasolina (E27)", afr: 13.2, density: 755 },
   etanol: { label: "Etanol", afr: 9.0, density: 789 },
@@ -28,6 +29,10 @@ export const ALL_SENSORS: { key: SensorKey; label: string }[] = [
   { key: "voltage", label: "Bateria (V)" },
   { key: "throttle", label: "Borboleta (%)" },
   { key: "consumption", label: "Consumo" },
+  { key: "map", label: "Pressão MAP (kPa)" },
+  { key: "iat", label: "Ar admissão (°C)" },
+  { key: "timing", label: "Avanço ignição (°)" },
+  { key: "load", label: "Carga motor (%)" },
 ];
 export const DEFAULT_ORDER: SensorKey[] = ALL_SENSORS.map((s) => s.key);
 export const DEFAULT_VISIBLE: SensorKey[] = ["temp", "inj", "speed", "rpm", "voltage", "throttle"];
@@ -37,6 +42,27 @@ export function tempZone(t: number, l: TempLimits): TempZone {
   if (t >= l.warnFrom) return "warn";
   if (t < l.coldUntil) return "cold";
   return "normal";
+}
+
+/** Estima fluxo de ar MAF (g/s) via Speed-Density (MAP + temperatura do ar + RPM) para carros sem sensor MAF. */
+export function estimateMafFromMap(rpm: number, mapKpa: number, iatC = 30, displacementL = 1.0, ve = 0.8): number {
+  if (rpm < 100 || mapKpa <= 0) return 0;
+  const kelvin = Math.max(220, iatC + 273.15);
+  const imap = (rpm * mapKpa) / kelvin;
+  return (imap / 120) * ve * displacementL * (28.97 / 8.314);
+}
+
+/** Retorna o MAF real quando presente; caso contrário estima pelo MAP (Speed-Density). */
+export function effectiveMaf(maf?: number, rpm?: number, mapKpa?: number, iatC?: number, cylinders: 3 | 4 = 3): number {
+  if (maf !== undefined && maf > 0) return maf;
+  if (rpm && mapKpa !== undefined && mapKpa > 0) return estimateMafFromMap(rpm, mapKpa, iatC ?? 30, cylinders === 3 ? 1.0 : 1.6);
+  return 0;
+}
+
+/** Aplica compensação manual de voltagem do leitor (ex: -2.0 V) para casar com o multímetro. */
+export function calibratedVoltage(volts: number | undefined, offset = 0): number | undefined {
+  if (volts === undefined) return undefined;
+  return Number((volts + offset).toFixed(2));
 }
 
 /** Consumo em L/h a partir do fluxo de ar MAF (g/s), AFR, densidade (g/L) e fator de calibração. */

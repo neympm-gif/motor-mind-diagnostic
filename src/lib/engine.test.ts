@@ -1,5 +1,8 @@
 import { describe, it, expect } from "vitest";
-import { tempZone, DEFAULT_LIMITS, FUEL_SPECS, kmPerLiter, litersPerHour, isCutOff, overSpeed, moveItem, toggleVisibleSensor, moveVisibleItem, syncSensorOrder } from "./engine";
+import {
+  tempZone, DEFAULT_LIMITS, FUEL_SPECS, calibratedVoltage, effectiveMaf, estimateMafFromMap,
+  kmPerLiter, litersPerHour, isCutOff, overSpeed, moveItem, toggleVisibleSensor, moveVisibleItem, syncSensorOrder,
+} from "./engine";
 
 describe("faixas de temperatura", () => {
   it("azul abaixo de 75°C", () => expect(tempZone(70, DEFAULT_LIMITS)).toBe("cold"));
@@ -40,9 +43,20 @@ describe("novas regras", () => {
     expect(toggleVisibleSensor(["temp"], "voltage")).toEqual(["temp", "voltage"]);
   });
   it("inclui novos sensores ao sincronizar ordem antiga", () => {
-    expect(syncSensorOrder(["temp", "inj"])).toEqual(["temp", "inj", "speed", "rpm", "voltage", "throttle", "consumption"]);
+    expect(syncSensorOrder(["temp", "inj"])).toEqual(["temp", "inj", "speed", "rpm", "voltage", "throttle", "consumption", "map", "iat", "timing", "load"]);
   });
   it("reordena item visível pulando itens ocultos", () => {
     expect(moveVisibleItem(["temp", "inj", "speed", "voltage"], ["temp", "voltage"], "voltage", -1)).toEqual(["voltage", "inj", "speed", "temp"]);
+  });
+  it("estima fluxo de ar via Speed-Density (MAP + temperatura do ar) para motor 1.0 sem MAF", () => {
+    const maf = estimateMafFromMap(850, 33, 35, 1.0, 0.8);
+    expect(maf).toBeGreaterThan(1.8);
+    expect(maf).toBeLessThan(2.5);
+    expect(effectiveMaf(0, 850, 33, 35, 3)).toBeCloseTo(maf, 3);
+    expect(effectiveMaf(4.2, 850, 33, 35, 3)).toBe(4.2);
+  });
+  it("aplica compensação de voltagem para casar com o multímetro", () => {
+    expect(calibratedVoltage(16.2, -2.0)).toBe(14.2);
+    expect(calibratedVoltage(undefined, -2.0)).toBeUndefined();
   });
 });

@@ -10,7 +10,7 @@ vi.mock("@/lib/obd", () => ({ ElmConnection: class {
   device = { id: "reader", name: "OBDLE" };
   vin = "VF1BBBBBB12345678";
   async connect() {}
-  async read() { return { rpm: 2000, speed: fake.speed, temp: 90, maf: 3, throttle: fake.throttle, voltage: fake.voltage, closedLoop: true }; }
+  async read() { return { rpm: 2000, speed: fake.speed, temp: 90, map: 48, iat: 35, timing: 18.5, load: 42, throttle: fake.throttle, voltage: fake.voltage, closedLoop: true }; }
   disconnect = fake.disconnect;
 } }));
 
@@ -58,5 +58,19 @@ describe("protecões do painel", () => {
     expect(screen.getByText("Consumo – CUT-OFF")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Velocidade" }));
     expect(screen.queryByText("Velocidade", { selector: "span" })).not.toBeInTheDocument();
+  });
+  it("ativa sensores precisos (MAP, ar, ignição, carga), alterna 2 colunas e calibra voltagem", async () => {
+    render(<Dashboard />);
+    fireEvent.click(screen.getByRole("button", { name: "Conectar OBD2" }));
+    await screen.findByText("14.2");
+    fireEvent.click(screen.getByRole("button", { name: /^Itens/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Pressão MAP (kPa)" }));
+    expect(screen.getByText("48")).toBeInTheDocument();
+    const colBtn = screen.getByRole("button", { name: "1 coluna" });
+    fireEvent.click(colBtn);
+    expect(screen.getByRole("button", { name: "2 colunas" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Ajustes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Reduzir voltagem" }));
+    await screen.findByText("14.1");
   });
 });

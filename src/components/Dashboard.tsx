@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { Bluetooth, Check, ChevronDown, ChevronUp, Gauge, LayoutGrid, Settings2, Volume2, VolumeX } from "lucide-react";
+import { Bluetooth, Check, ChevronDown, ChevronUp, Columns2, Gauge, LayoutGrid, Settings2, Square, Volume2, VolumeX } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import BigGauge from "./BigGauge";
 import SettingsPanel from "./SettingsPanel";
 import {
   ALL_SENSORS, DEFAULT_CALIBRATION, DEFAULT_LIMITS, DEFAULT_ORDER, DEFAULT_VISIBLE, EngineCalibration,
-  FUEL_SPECS, SensorKey, TempLimits, injectionMs, isCutOff, kmPerLiter, litersPerHour, moveVisibleItem,
-  overSpeed, syncSensorOrder, tempZone, toggleVisibleSensor, voltageColor,
+  FUEL_SPECS, SensorKey, TempLimits, calibratedVoltage, effectiveMaf, injectionMs, isCutOff, kmPerLiter,
+  litersPerHour, moveVisibleItem, overSpeed, syncSensorOrder, tempZone, toggleVisibleSensor, voltageColor,
 } from "@/lib/engine";
 import { ElmConnection, ObdReading } from "@/lib/obd";
 import { beep, unlockAudio } from "@/lib/alarm";
@@ -17,8 +17,10 @@ const ZONE_COLOR = {
   cold: "hsl(var(--cold))", normal: "hsl(var(--success))", warn: "hsl(var(--warning))", critical: "hsl(var(--destructive))",
 };
 const ZONE_TEXT = { cold: "MOTOR FRIO", normal: "TEMPERATURA IDEAL", warn: "ATENÇÃO – VENTOINHA", critical: "SUPERAQUECIMENTO!" };
-const EMPTY_DATA: Required<Pick<ObdReading, "rpm" | "speed" | "temp" | "maf" | "closedLoop" | "decelCut">> & Pick<ObdReading, "throttle" | "voltage"> = {
-  rpm: 0, speed: 0, temp: 0, maf: 0, closedLoop: false, decelCut: false, throttle: undefined, voltage: undefined,
+const EMPTY_DATA: Required<Pick<ObdReading, "rpm" | "speed" | "temp" | "maf" | "closedLoop" | "decelCut">> &
+  Pick<ObdReading, "map" | "iat" | "timing" | "load" | "throttle" | "voltage"> = {
+  rpm: 0, speed: 0, temp: 0, maf: 0, closedLoop: false, decelCut: false,
+  map: undefined, iat: undefined, timing: undefined, load: undefined, throttle: undefined, voltage: undefined,
 };
 
 function useStored<T>(key: string, init: T) {
@@ -35,6 +37,7 @@ const Dashboard = () => {
   const [sound, setSound] = useStored("sound", true);
   const [order, setOrder] = useStored<SensorKey[]>("order", DEFAULT_ORDER);
   const [visible, setVisible] = useStored<SensorKey[]>("visibleSensors", DEFAULT_VISIBLE);
+  const [columns, setColumns] = useStored<1 | 2>("columns", 1);
   const [speedAlert, setSpeedAlert] = useStored("speedAlert", false);
   const [speedLimit, setSpeedLimit] = useStored("speedLimit", 60);
   const [showSettings, setShowSettings] = useState(false);
@@ -82,7 +85,10 @@ const Dashboard = () => {
       const speed = Math.max(0, Math.round(40 + 30 * phase));
       const rpm = speed < 5 ? 850 : 1500 + speed * 25;
       const throttle = phase < -0.6 ? 11 : Math.min(80, Math.round(14 + speed * 0.5));
-      setData({ rpm, speed, temp: simTemp.current, maf: rpm / 300, throttle, voltage: 14.2, closedLoop: simTemp.current > 75, decelCut: false });
+      const map = Math.round(32 + throttle * 0.7);
+      const load = Math.min(100, Math.round(20 + throttle * 0.8));
+      const timing = Number((10 + (rpm / 7000) * 26).toFixed(1));
+      setData({ rpm, speed, temp: simTemp.current, maf: 0, map, iat: 34, timing, load, throttle, voltage: 14.2, closedLoop: simTemp.current > 75, decelCut: false });
     }, 700);
     return () => clearInterval(id);
   }, [conn, simulation]);
@@ -196,33 +202,44 @@ const Dashboard = () => {
   };
 
   const spec = FUEL_SPECS[calibration.fuel];
-  const cut = isCutOff(data.speed, data.rpm, data.maf, data.decelCut, data.throttle);
-  const lph = cut ? 0 : litersPerHour(data.maf, spec.afr, spec.density, calibration.consumptionFactor);
+  const airGs = effectiveMaf(data.maf, data.rpm, data.map, data.iat, calibration.cylinders);
+  const volts = calibratedVoltage(data.voltage, calibration.voltageOffset ?? 0);
+  const cut = isCutOff(data.speed, data.rpm, airGs, data.decelCut, data.throttle);
+  const lph = cut ? 0 : litersPerHour(airGs, spec.afr, spec.density, calibration.consumptionFactor);
   const kml = kmPerLiter(data.speed, lph);
-  const rawInj = cut ? 0 : injectionMs(data.maf, data.rpm, calibration.cylinders, 150, spec.afr) * calibration.consumptionFactor;
+  const rawInj = cut ? 0 : injectionMs(airGs, data.rpm, calibration.cylinders, 150, spec.afr) * calibration.consumptionFactor;
   injSmooth.current = cut ? 0 : injSmooth.current * 0.6 + rawInj * 0.4; // amortece trocas bruscas de giro
   const inj = injSmooth.current;
   const color = ZONE_COLOR[zone];
   const syncedOrder = syncSensorOrder(order);
   const shownOrder = syncedOrder.filter((k) => visible.includes(k));
+  const compact = columns === 2 && shownOrder.length > 1;
   const gaugeFor = (key: SensorKey) => {
     switch (key) {
       case "temp":
-        return <BigGauge label="Temperatura" unit="°C" value={data.temp} min={40} max={120} majorStep={10} minorStep={2} color={color} fontSize={fontSize} mode={mode} available={active} blink={active && zone === "critical"} />;
+        return <BigGauge compact={compact} label="Temperatura" unit="°C" value={data.temp} min={40} max={120} majorStep={10} minorStep={2} color={color} fontSize={fontSize} mode={mode} available={active} blink={active && zone === "critical"} />;
       case "inj":
-        return <BigGauge available={active} label={cut ? "Injeção – CUT-OFF (corte)" : "Tempo de injeção (estimado)"} unit="ms" value={inj} min={0} max={10} majorStep={1} minorStep={0.5} decimals={1} color={cut ? "hsl(var(--success))" : "hsl(var(--primary))"} fontSize={fontSize} mode={mode} />;
+        return <BigGauge compact={compact} available={active} label={cut ? "Injeção – CUT-OFF (corte)" : "Tempo de injeção (estimado)"} unit="ms" value={inj} min={0} max={10} majorStep={1} minorStep={0.5} decimals={1} color={cut ? "hsl(var(--success))" : "hsl(var(--primary))"} fontSize={fontSize} mode={mode} />;
       case "speed":
-        return <BigGauge label="Velocidade" unit="km/h" value={data.speed} min={0} max={200} majorStep={20} minorStep={5} color={over ? "hsl(var(--warning))" : "hsl(var(--primary))"} fontSize={fontSize} mode={mode} available={active} blink={active && over} />;
+        return <BigGauge compact={compact} label="Velocidade" unit="km/h" value={data.speed} min={0} max={200} majorStep={20} minorStep={5} color={over ? "hsl(var(--warning))" : "hsl(var(--primary))"} fontSize={fontSize} mode={mode} available={active} blink={active && over} />;
       case "rpm":
-        return <BigGauge available={active} label="Rotação" unit="RPM" value={data.rpm} min={0} max={7000} majorStep={1000} minorStep={250} color="hsl(var(--primary))" fontSize={fontSize} mode={mode} />;
+        return <BigGauge compact={compact} available={active} label="Rotação" unit="RPM" value={data.rpm} min={0} max={7000} majorStep={1000} minorStep={250} color="hsl(var(--primary))" fontSize={fontSize} mode={mode} />;
       case "voltage":
-        return <BigGauge available={active && data.voltage !== undefined} label="Bateria" unit="V" value={data.voltage ?? 0} min={10} max={16} majorStep={1} minorStep={0.2} decimals={1} color={voltageColor(data.voltage ?? 12.6)} fontSize={fontSize} mode={mode} />;
+        return <BigGauge compact={compact} available={active && volts !== undefined} label="Bateria" unit="V" value={volts ?? 0} min={10} max={16} majorStep={1} minorStep={0.2} decimals={1} color={voltageColor(volts ?? 12.6)} fontSize={fontSize} mode={mode} />;
       case "throttle":
-        return <BigGauge available={active && data.throttle !== undefined} label="Borboleta (TPS)" unit="%" value={data.throttle ?? 0} min={0} max={100} majorStep={20} minorStep={5} color="hsl(var(--primary))" fontSize={fontSize} mode={mode} />;
+        return <BigGauge compact={compact} available={active && data.throttle !== undefined} label="Borboleta (TPS)" unit="%" value={data.throttle ?? 0} min={0} max={100} majorStep={20} minorStep={5} color="hsl(var(--primary))" fontSize={fontSize} mode={mode} />;
+      case "map":
+        return <BigGauge compact={compact} available={active && data.map !== undefined} label="Pressão MAP" unit="kPa" value={data.map ?? 0} min={0} max={120} majorStep={20} minorStep={5} color="hsl(var(--primary))" fontSize={fontSize} mode={mode} />;
+      case "iat":
+        return <BigGauge compact={compact} available={active && data.iat !== undefined} label="Ar de admissão" unit="°C" value={data.iat ?? 0} min={0} max={80} majorStep={10} minorStep={2} color="hsl(var(--primary))" fontSize={fontSize} mode={mode} />;
+      case "timing":
+        return <BigGauge compact={compact} available={active && data.timing !== undefined} label="Avanço ignição" unit="°" value={data.timing ?? 0} min={-10} max={50} majorStep={10} minorStep={2} decimals={1} color="hsl(var(--primary))" fontSize={fontSize} mode={mode} />;
+      case "load":
+        return <BigGauge compact={compact} available={active && data.load !== undefined} label="Carga do motor" unit="%" value={data.load ?? 0} min={0} max={100} majorStep={20} minorStep={5} color="hsl(var(--primary))" fontSize={fontSize} mode={mode} />;
       case "consumption":
-        if (cut) return <BigGauge available={active} label="Consumo – CUT-OFF" unit="L/h" value={0} min={0} max={10} majorStep={2} minorStep={0.5} decimals={1} color="hsl(var(--success))" fontSize={fontSize} mode={mode} />;
-        if (kml !== null) return <BigGauge available={active} label="Consumo instantâneo" unit="km/L" value={kml} min={0} max={30} majorStep={5} minorStep={1} decimals={1} color="hsl(var(--primary))" fontSize={fontSize} mode={mode} />;
-        return <BigGauge available={active} label="Consumo parado" unit="L/h" value={lph} min={0} max={10} majorStep={2} minorStep={0.5} decimals={2} color="hsl(var(--primary))" fontSize={fontSize} mode={mode} />;
+        if (cut) return <BigGauge compact={compact} available={active} label="Consumo – CUT-OFF" unit="L/h" value={0} min={0} max={10} majorStep={2} minorStep={0.5} decimals={1} color="hsl(var(--success))" fontSize={fontSize} mode={mode} />;
+        if (kml !== null) return <BigGauge compact={compact} available={active} label="Consumo instantâneo" unit="km/L" value={kml} min={0} max={30} majorStep={5} minorStep={1} decimals={1} color="hsl(var(--primary))" fontSize={fontSize} mode={mode} />;
+        return <BigGauge compact={compact} available={active} label="Consumo parado" unit="L/h" value={lph} min={0} max={10} majorStep={2} minorStep={0.5} decimals={2} color="hsl(var(--primary))" fontSize={fontSize} mode={mode} />;
     }
   };
 
@@ -236,6 +253,10 @@ const Dashboard = () => {
           </Button>
           <Button size="lg" variant={showPicker ? "default" : "outline"} onClick={() => setShowPicker((p) => !p)}>
             <LayoutGrid className="mr-2" />Itens ({shownOrder.length})
+          </Button>
+          <Button size="lg" variant={columns === 2 ? "default" : "outline"} onClick={() => setColumns(columns === 2 ? 1 : 2)}>
+            {columns === 2 ? <Columns2 className="mr-2" /> : <Square className="mr-2" />}
+            {columns === 2 ? "2 colunas" : "1 coluna"}
           </Button>
           <Button size="lg" variant="outline" onClick={() => setShowSettings((s) => !s)}><Settings2 className="mr-2" />Ajustes</Button>
           <Button size="lg" variant="outline" onClick={() => { unlockAudio(); setSound(!sound); }} aria-label="Som">
@@ -296,13 +317,13 @@ const Dashboard = () => {
           </div>
         )}
 
-        <div className={shownOrder.length === 1 ? "grid gap-4 max-w-xl mx-auto" : "grid gap-4 md:grid-cols-2"}>
+        <div className={compact ? "grid gap-2.5 grid-cols-2" : "grid gap-4 max-w-xl mx-auto"}>
           {shownOrder.map((key, i) => (
             <div key={key} className="relative">
               {gaugeFor(key)}
-              <div className="absolute top-2 right-2 flex gap-1">
-                <Button size="icon" variant="outline" disabled={i === 0} onClick={() => setOrder(moveVisibleItem(syncedOrder, visible, key, -1))} aria-label="Subir"><ChevronUp /></Button>
-                <Button size="icon" variant="outline" disabled={i === shownOrder.length - 1} onClick={() => setOrder(moveVisibleItem(syncedOrder, visible, key, 1))} aria-label="Descer"><ChevronDown /></Button>
+              <div className={`absolute ${compact ? "top-1.5 right-1.5" : "top-2 right-2"} flex gap-1`}>
+                <Button size="icon" variant="outline" className={compact ? "h-7 w-7" : undefined} disabled={i === 0} onClick={() => setOrder(moveVisibleItem(syncedOrder, visible, key, -1))} aria-label="Subir"><ChevronUp className={compact ? "h-3.5 w-3.5" : undefined} /></Button>
+                <Button size="icon" variant="outline" className={compact ? "h-7 w-7" : undefined} disabled={i === shownOrder.length - 1} onClick={() => setOrder(moveVisibleItem(syncedOrder, visible, key, 1))} aria-label="Descer"><ChevronDown className={compact ? "h-3.5 w-3.5" : undefined} /></Button>
               </div>
             </div>
           ))}

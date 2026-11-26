@@ -38,6 +38,11 @@ const SettingsPanel = ({
     const next = Math.min(1.5, Math.max(0.5, Number((calibration.consumptionFactor + delta).toFixed(2))));
     onCalibrationChange({ ...calibration, consumptionFactor: next });
   };
+  const vOffset = calibration.voltageOffset ?? 0;
+  const stepVoltage = (delta: number) => {
+    const next = Math.min(3, Math.max(-3, Number((vOffset + delta).toFixed(1))));
+    onCalibrationChange({ ...calibration, voltageOffset: next });
+  };
 
   return (
     <div className="rounded-2xl border border-border bg-card p-4 space-y-5">
@@ -75,6 +80,14 @@ const SettingsPanel = ({
             <Button variant="outline" size="lg" onClick={() => stepFactor(-0.05)} aria-label="Reduzir ajuste de consumo">−</Button>
             <span className="font-display text-2xl w-20 text-center">{pct > 0 ? `+${pct}%` : `${pct}%`}</span>
             <Button variant="outline" size="lg" onClick={() => stepFactor(0.05)} aria-label="Aumentar ajuste de consumo">+</Button>
+          </div>
+        </div>
+        <div className="flex items-center justify-between gap-2">
+          <span>Compensação da bateria (multímetro)</span>
+          <div className="flex items-center gap-2">
+            <Button variant="outline" size="lg" onClick={() => stepVoltage(-0.1)} aria-label="Reduzir voltagem">−</Button>
+            <span className="font-display text-2xl w-24 text-center">{vOffset > 0 ? `+${vOffset.toFixed(1)}V` : `${vOffset.toFixed(1)}V`}</span>
+            <Button variant="outline" size="lg" onClick={() => stepVoltage(0.1)} aria-label="Aumentar voltagem">+</Button>
           </div>
         </div>
       </div>

@@ -29,7 +29,8 @@ export function parseVoltage(response: string): number | undefined {
 }
 
 export interface ObdReading {
-  rpm?: number; speed?: number; temp?: number; maf?: number; throttle?: number; voltage?: number; closedLoop?: boolean; decelCut?: boolean;
+  rpm?: number; speed?: number; temp?: number; maf?: number; map?: number; iat?: number; timing?: number; load?: number;
+  throttle?: number; voltage?: number; closedLoop?: boolean; decelCut?: boolean;
 }
 
 export class ElmConnection {
@@ -37,6 +38,7 @@ export class ElmConnection {
   private write?: BluetoothRemoteGATTCharacteristic;
   private buffer = "";
   private resolver?: (s: string) => void;
+  private hasMaf?: boolean;
   device?: BluetoothDevice;
   vin?: string;
   onDisconnect?: () => void;
@@ -127,7 +129,15 @@ export class ElmConnection {
     const rpm = await this.pid("0C"); if (rpm && rpm.length >= 2) out.rpm = (rpm[0] * 256 + rpm[1]) / 4;
     const sp = await this.pid("0D"); if (sp) out.speed = sp[0];
     const tp = await this.pid("05"); if (tp) out.temp = tp[0] - 40;
-    const maf = await this.pid("10"); if (maf && maf.length >= 2) out.maf = (maf[0] * 256 + maf[1]) / 100;
+    if (this.hasMaf !== false) {
+      const maf = await this.pid("10");
+      if (maf && maf.length >= 2) { out.maf = (maf[0] * 256 + maf[1]) / 100; this.hasMaf = true; }
+      else if (out.rpm !== undefined) this.hasMaf = false;
+    }
+    const map = await this.pid("0B"); if (map) out.map = map[0];
+    const iat = await this.pid("0F"); if (iat) out.iat = iat[0] - 40;
+    const tim = await this.pid("0E"); if (tim) out.timing = tim[0] / 2 - 64;
+    const load = await this.pid("04"); if (load) out.load = (load[0] * 100) / 255;
     const thr = await this.pid("11"); if (thr) out.throttle = (thr[0] * 100) / 255;
     const fs = await this.pid("03"); if (fs) { out.closedLoop = (fs[0] & 0x02) === 0x02; out.decelCut = (fs[0] & 0x04) === 0x04; }
     const volt = parseVoltage(await this.send("ATRV")); if (volt !== undefined) out.voltage = volt;

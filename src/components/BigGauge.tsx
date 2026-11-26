@@ -1,7 +1,7 @@
 interface Props {
   value: number; min: number; max: number; label: string; unit: string;
   color: string; fontSize: number; mode: "ponteiro" | "digital"; blink?: boolean;
-  majorStep: number; minorStep: number; decimals?: number; available?: boolean;
+  majorStep: number; minorStep: number; decimals?: number; available?: boolean; compact?: boolean;
 }
 
 const START = 135, SWEEP = 270;
@@ -10,7 +10,7 @@ const polar = (r: number, deg: number) => {
   return [150 + r * Math.cos(a), 150 + r * Math.sin(a)];
 };
 
-const BigGauge = ({ value, min, max, label, unit, color, fontSize, mode, blink, majorStep, minorStep, decimals = 0, available = true }: Props) => {
+const BigGauge = ({ value, min, max, label, unit, color, fontSize, mode, blink, majorStep, minorStep, decimals = 0, available = true, compact = false }: Props) => {
   const clamped = available ? Math.min(max, Math.max(min, value)) : min;
   const angle = START + ((clamped - min) / (max - min)) * SWEEP;
   const ticks: JSX.Element[] = [];
@@ -31,8 +31,8 @@ const BigGauge = ({ value, min, max, label, unit, color, fontSize, mode, blink, 
   const [nx, ny] = polar(118, angle);
 
   return (
-    <div className={`rounded-2xl border-2 bg-card p-3 flex flex-col items-center ${blink ? "animate-pulse" : ""}`} style={{ borderColor: color, boxShadow: `0 0 24px ${color}55` }}>
-      <span className="font-display text-sm tracking-normal uppercase text-muted-foreground w-full px-16 min-h-10 flex items-center justify-center text-center break-words leading-snug">{label}</span>
+    <div className={`h-full rounded-2xl border-2 bg-card ${compact ? "p-2" : "p-3"} flex flex-col items-center justify-between overflow-hidden ${blink ? "animate-pulse" : ""}`} style={{ borderColor: color, boxShadow: `0 0 24px ${color}55` }}>
+      <span className={`font-display tracking-normal uppercase text-muted-foreground w-full flex items-center break-words leading-snug ${compact ? "text-[11px] pr-16 pl-1 min-h-8 justify-start text-left" : "text-sm px-16 min-h-10 justify-center text-center"}`}>{label}</span>
       {mode === "ponteiro" ? (
         <div className="relative w-full max-w-[340px] aspect-square">
           <svg viewBox="0 0 300 300" className="w-full h-full">
@@ -42,14 +42,14 @@ const BigGauge = ({ value, min, max, label, unit, color, fontSize, mode, blink, 
             <circle cx="150" cy="150" r="7" fill={color} />
           </svg>
           <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-            <span className="font-display font-bold leading-none" style={{ fontSize: Math.min(fontSize, 110), color }}>{available ? value.toFixed(decimals) : "—"}</span>
-            <span className="text-muted-foreground text-lg">{unit}</span>
+            <span className="font-display font-bold leading-none" style={{ fontSize: compact ? `clamp(20px, 8vw, ${Math.min(fontSize, 64)}px)` : Math.min(fontSize, 110), color }}>{available ? value.toFixed(decimals) : "—"}</span>
+            <span className={`text-muted-foreground ${compact ? "text-xs" : "text-lg"}`}>{unit}</span>
           </div>
         </div>
       ) : (
-        <div className="py-4 flex flex-col items-center">
-          <span className="font-display font-bold leading-none" style={{ fontSize, color }}>{available ? value.toFixed(decimals) : "—"}</span>
-          <span className="text-muted-foreground text-xl">{unit}</span>
+        <div className={`${compact ? "py-2" : "py-4"} flex flex-col items-center max-w-full`}>
+          <span className="font-display font-bold leading-none" style={{ fontSize: compact ? `clamp(24px, 10vw, ${Math.min(fontSize, 96)}px)` : `clamp(28px, 16vw, ${fontSize}px)`, color }}>{available ? value.toFixed(decimals) : "—"}</span>
+          <span className={`text-muted-foreground ${compact ? "text-sm" : "text-xl"}`}>{unit}</span>
         </div>
       )}
     </div>
