@@ -10,9 +10,9 @@
 - [x] Sensores precisos OBD2 (MAP, ar de admissão, avanço de ignição e carga do motor), cálculo Speed-Density sem MAF, compensação de voltagem e layout em 1 ou 2 colunas
 - [x] Alerta de velocidade (radar) ajustável
 - [x] App instalável pelo Chrome (ícone na tela inicial)
+- [x] Janela flutuante (Picture-in-Picture via navegador)
 ## Evoluções futuras (fora desta etapa)
 - [ ] Empacotar como APK Android (alarme em 2º plano) — adiado pelo usuário
 - [ ] Temas visuais inspirados em painéis clássicos (Fiat, Volkswagen)
 - [ ] Aba de gastos (combustível, R$/km, manutenções)
-- [ ] Janela flutuante
 - [ ] GPS: limite por via + marcar radares

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Bluetooth, Check, ChevronDown, ChevronUp, Columns2, Gauge, LayoutGrid, Settings2, Square, Volume2, VolumeX } from "lucide-react";
+import { Bluetooth, Check, ChevronDown, ChevronUp, Columns2, Gauge, LayoutGrid, PictureInPicture2, Settings2, Square, Volume2, VolumeX } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import BigGauge from "./BigGauge";
 import SettingsPanel from "./SettingsPanel";
@@ -11,6 +11,7 @@ import {
 import { ElmConnection, ObdReading } from "@/lib/obd";
 import { beep, unlockAudio } from "@/lib/alarm";
 import { DEFAULT_SIMULATION, canDisconnect, readingsActive } from "@/lib/connectionPolicy";
+import { PIP_HEIGHT, PIP_WIDTH, PipSnapshot, closePipWindow, drawPipFrame, openPipWindow, pipSupported } from "@/lib/pip";
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from "@/components/ui/alert-dialog";
 
 const ZONE_COLOR = {
@@ -59,6 +60,12 @@ const Dashboard = () => {
   const [conn, setConn] = useState<ElmConnection | null>(null);
   const [status, setStatus] = useState("Aguardando conexão com o leitor");
   const simTemp = useRef(60);
+  const [pipActive, setPipActive] = useState(false);
+  const [pipNote, setPipNote] = useState("");
+  const pipCanvas = useRef<HTMLCanvasElement | null>(null);
+  const pipVideo = useRef<HTMLVideoElement | null>(null);
+  const pipStream = useRef<MediaStream | null>(null);
+  const pipBlink = useRef(false);
 
   const active = readingsActive(Boolean(conn), lastReadingAt, simulation, now);
   const parked = canDisconnect(data.speed, lastSpeedAt, now);
@@ -73,6 +80,8 @@ const Dashboard = () => {
       clearInterval(timer);
       clearTimeout(retryTimer.current);
       void activeConnection.current?.disconnect();
+      void closePipWindow(pipVideo.current, pipStream.current);
+      pipStream.current = null;
     };
   }, []);
 
@@ -211,6 +220,70 @@ const Dashboard = () => {
   injSmooth.current = cut ? 0 : injSmooth.current * 0.6 + rawInj * 0.4; // amortece trocas bruscas de giro
   const inj = injSmooth.current;
   const color = ZONE_COLOR[zone];
+  const pipSnapshot: PipSnapshot = {
+    active, temp: data.temp, zone, zoneText: ZONE_TEXT[zone],
+    speed: data.speed, rpm: data.rpm, overSpeed: over, speedLimit,
+    voltage: volts, cutOff: cut, blinkOn: pipBlink.current,
+  };
+  const latestPip = useRef(pipSnapshot);
+  latestPip.current = pipSnapshot;
+
+  useEffect(() => {
+    if (!pipActive) return;
+    const renderFrame = () => {
+      const ctx = pipCanvas.current?.getContext("2d");
+      if (ctx) drawPipFrame(ctx, { ...latestPip.current, blinkOn: pipBlink.current });
+    };
+    renderFrame();
+    const id = setInterval(() => {
+      pipBlink.current = !pipBlink.current;
+      renderFrame();
+    }, 450);
+    return () => clearInterval(id);
+  }, [pipActive, active, data.temp, data.speed, data.rpm, volts, zone, over, speedLimit, cut]);
+
+  useEffect(() => {
+    const video = pipVideo.current;
+    if (!video) return;
+    const onLeave = () => {
+      setPipActive(false);
+      pipStream.current?.getTracks().forEach((t) => t.stop());
+      pipStream.current = null;
+      video.pause();
+      video.srcObject = null;
+    };
+    video.addEventListener("leavepictureinpicture", onLeave);
+    return () => video.removeEventListener("leavepictureinpicture", onLeave);
+  }, []);
+
+  const togglePip = async () => {
+    unlockAudio();
+    setPipNote("");
+    if (pipActive) {
+      setPipActive(false);
+      await closePipWindow(pipVideo.current, pipStream.current);
+      pipStream.current = null;
+      return;
+    }
+    if (!pipSupported()) {
+      setPipNote("Este navegador não aceita janela flutuante (PiP). Use o Chrome atualizado no Android.");
+      return;
+    }
+    const canvas = pipCanvas.current;
+    const video = pipVideo.current;
+    const ctx = canvas?.getContext("2d");
+    if (!canvas || !video || !ctx) return;
+    try {
+      drawPipFrame(ctx, { ...latestPip.current, blinkOn: false });
+      pipStream.current = await openPipWindow(canvas, video);
+      setPipActive(true);
+    } catch {
+      await closePipWindow(video, pipStream.current);
+      pipStream.current = null;
+      setPipNote("Não foi possível abrir a janela flutuante neste aparelho. Confira se o Picture-in-Picture está liberado nas permissões do Chrome.");
+    }
+  };
+
   const syncedOrder = syncSensorOrder(order);
   const shownOrder = syncedOrder.filter((k) => visible.includes(k));
   const compact = columns === 2 && shownOrder.length > 1;
@@ -258,11 +331,20 @@ const Dashboard = () => {
             {columns === 2 ? <Columns2 className="mr-2" /> : <Square className="mr-2" />}
             {columns === 2 ? "2 colunas" : "1 coluna"}
           </Button>
+          <Button size="lg" variant={pipActive ? "default" : "outline"} onClick={() => void togglePip()}>
+            <PictureInPicture2 className="mr-2" />
+            {pipActive ? "Fechar flutuante" : "Janela flutuante"}
+          </Button>
           <Button size="lg" variant="outline" onClick={() => setShowSettings((s) => !s)}><Settings2 className="mr-2" />Ajustes</Button>
           <Button size="lg" variant="outline" onClick={() => { unlockAudio(); setSound(!sound); }} aria-label="Som">
             {sound ? <Volume2 /> : <VolumeX />}
           </Button>
           <span className="text-sm text-muted-foreground">{simulation && !conn ? "Simulação ativa – dados fictícios" : status}</span>
+        </div>
+        {pipNote && <p className="text-sm text-warning">{pipNote}</p>}
+        <div className="fixed -left-[9999px] top-0 h-px w-px overflow-hidden opacity-0 pointer-events-none" aria-hidden="true">
+          <canvas ref={pipCanvas} width={PIP_WIDTH} height={PIP_HEIGHT} />
+          <video ref={pipVideo} muted playsInline />
         </div>
 
         {showPicker && (
