@@ -74,9 +74,19 @@
     @apply border-border;
   }
 
+  html {
+    /* Trava o gesto de "puxar para atualizar" do Chrome Android:
+       arrastar o dedo de cima para baixo não recarrega mais a página
+       e não derruba a conexão Bluetooth do leitor OBD2. */
+    overscroll-behavior: none;
+    -webkit-text-size-adjust: 100%;
+  }
+
   body {
     @apply bg-background text-foreground font-sans antialiased;
     font-family: 'Inter', sans-serif;
+    overscroll-behavior: none;
+    touch-action: manipulation;
   }
 
   h1, h2, h3, h4, h5, h6 {
