@@ -10,6 +10,8 @@ interface Props {
   parked: boolean;
   simulation: boolean;
   onSimulationChange: (enabled: boolean) => void;
+  autoPip: boolean;
+  onAutoPipChange: (enabled: boolean) => void;
   vehicleName: string;
   onVehicleNameChange: (name: string) => void;
   onRequestDisconnect: () => void;
@@ -30,7 +32,7 @@ interface Props {
 const SettingsPanel = ({
   connected, connecting, parked, simulation, onSimulationChange, vehicleName, onVehicleNameChange, onRequestDisconnect,
   fontSize, onFontSizeChange, mode, onModeChange, limits, onLimitsChange, calibration, onCalibrationChange,
-  speedAlert, onSpeedAlertToggle, speedLimit, onSpeedLimitChange,
+  speedAlert, onSpeedAlertToggle, speedLimit, onSpeedLimitChange, autoPip, onAutoPipChange,
 }: Props) => {
   const setLimit = (k: keyof TempLimits, d: number) => onLimitsChange({ ...limits, [k]: limits[k] + d });
   const pct = Math.round((calibration.consumptionFactor - 1) * 100);
@@ -49,6 +51,11 @@ const SettingsPanel = ({
       <div className="flex items-center justify-between gap-3">
         <label htmlFor="simulation" className="font-semibold">Modo simulação</label>
         <Switch id="simulation" checked={simulation} disabled={connected || connecting} onCheckedChange={onSimulationChange} />
+      </div>
+
+      <div className="flex items-center justify-between gap-3">
+        <label htmlFor="auto-pip" className="font-semibold">Abrir janela flutuante ao tocar em Conectar</label>
+        <Switch id="auto-pip" checked={autoPip} onCheckedChange={onAutoPipChange} />
       </div>
 
       {connected && (

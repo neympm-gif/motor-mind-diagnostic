@@ -1,7 +1,20 @@
-import { describe, expect, it } from "vitest";
-import { formatPipValues } from "./pip";
+import { describe, expect, it, vi } from "vitest";
+import { formatPipValues, openPipWindow } from "./pip";
 
 describe("janela flutuante (PiP)", () => {
+  it("libera o vídeo se a abertura automática for bloqueada pelo navegador", async () => {
+    const stop = vi.fn();
+    const stream = { getTracks: () => [{ stop }] } as unknown as MediaStream;
+    const canvas = { captureStream: () => stream } as unknown as HTMLCanvasElement;
+    const video = {
+      play: vi.fn().mockResolvedValue(undefined), pause: vi.fn(), readyState: 1,
+      srcObject: null,
+      requestPictureInPicture: vi.fn().mockRejectedValue(new Error("NotAllowedError")),
+    } as unknown as HTMLVideoElement;
+    await expect(openPipWindow(canvas, video)).rejects.toThrow("NotAllowedError");
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(video.srcObject).toBeNull();
+  });
   it("não inventa números quando não há leitura ativa", () => {
     const v = formatPipValues({
       active: false, temp: 95, zone: "normal", zoneText: "TEMPERATURA IDEAL",

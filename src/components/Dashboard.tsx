@@ -36,6 +36,7 @@ const Dashboard = () => {
   const [fontSize, setFontSize] = useStored("fontSize", 72);
   const [mode, setMode] = useStored<"ponteiro" | "digital">("mode", "ponteiro");
   const [sound, setSound] = useStored("sound", true);
+  const [autoPip, setAutoPip] = useStored("autoPip", false);
   const [order, setOrder] = useStored<SensorKey[]>("order", DEFAULT_ORDER);
   const [visible, setVisible] = useStored<SensorKey[]>("visibleSensors", DEFAULT_VISIBLE);
   const [columns, setColumns] = useStored<1 | 2>("columns", 1);
@@ -66,6 +67,7 @@ const Dashboard = () => {
   const pipVideo = useRef<HTMLVideoElement | null>(null);
   const pipStream = useRef<MediaStream | null>(null);
   const pipBlink = useRef(false);
+  const pipOpening = useRef(false);
 
   const active = readingsActive(Boolean(conn), lastReadingAt, simulation, now);
   const parked = canDisconnect(data.speed, lastSpeedAt, now);
@@ -193,6 +195,8 @@ const Dashboard = () => {
     unlockAudio();
     if (conn || connecting) return;
     if (!ElmConnection.supported()) { setStatus("Este navegador não tem Bluetooth – use o Chrome no Android"); return; }
+    // Start within the user's tap: pairing can outlast browser user activation.
+    if (autoPip) void startPip();
     await openConn();
   };
 
@@ -256,15 +260,9 @@ const Dashboard = () => {
     return () => video.removeEventListener("leavepictureinpicture", onLeave);
   }, []);
 
-  const togglePip = async () => {
-    unlockAudio();
+  const startPip = async () => {
+    if (pipActive || pipOpening.current) return;
     setPipNote("");
-    if (pipActive) {
-      setPipActive(false);
-      await closePipWindow(pipVideo.current, pipStream.current);
-      pipStream.current = null;
-      return;
-    }
     if (!pipSupported()) {
       setPipNote("Este navegador não aceita janela flutuante (PiP). Use o Chrome atualizado no Android.");
       return;
@@ -273,6 +271,7 @@ const Dashboard = () => {
     const video = pipVideo.current;
     const ctx = canvas?.getContext("2d");
     if (!canvas || !video || !ctx) return;
+    pipOpening.current = true;
     try {
       drawPipFrame(ctx, { ...latestPip.current, blinkOn: false });
       pipStream.current = await openPipWindow(canvas, video);
@@ -280,8 +279,22 @@ const Dashboard = () => {
     } catch {
       await closePipWindow(video, pipStream.current);
       pipStream.current = null;
-      setPipNote("Não foi possível abrir a janela flutuante neste aparelho. Confira se o Picture-in-Picture está liberado nas permissões do Chrome.");
+      setPipNote("O navegador não permitiu abrir a janela. Toque em Janela flutuante para tentar novamente; a conexão com o leitor continua independente.");
+    } finally {
+      pipOpening.current = false;
     }
+  };
+
+  const togglePip = async () => {
+    unlockAudio();
+    if (pipActive) {
+      setPipNote("");
+      setPipActive(false);
+      await closePipWindow(pipVideo.current, pipStream.current);
+      pipStream.current = null;
+      return;
+    }
+    await startPip();
   };
 
   const syncedOrder = syncSensorOrder(order);
@@ -374,6 +387,7 @@ const Dashboard = () => {
         {showSettings && (
           <SettingsPanel
             connected={Boolean(conn)} connecting={connecting} parked={parked} simulation={simulation}
+            autoPip={autoPip} onAutoPipChange={setAutoPip}
             onSimulationChange={(enabled) => { setSimulation(enabled); injSmooth.current = 0; }}
             vehicleName={vehicleNames[vehicleKey] ?? ""} onVehicleNameChange={(name) => setVehicleNames({ ...vehicleNames, [vehicleKey]: name })}
             onRequestDisconnect={() => setConfirmDisconnect(true)} fontSize={fontSize} onFontSizeChange={setFontSize}

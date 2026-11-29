@@ -2,6 +2,12 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Dashboard from "./Dashboard";
 
+const pip = vi.hoisted(() => ({ open: vi.fn(), close: vi.fn() }));
+vi.mock("@/lib/pip", () => ({
+  PIP_WIDTH: 420, PIP_HEIGHT: 240, pipSupported: () => true,
+  drawPipFrame: vi.fn(), openPipWindow: pip.open, closePipWindow: pip.close,
+}));
+
 const fake = vi.hoisted(() => ({ speed: 60, throttle: 25, voltage: 14.2, disconnect: vi.fn(), beep: vi.fn() }));
 vi.mock("@/lib/alarm", () => ({ beep: fake.beep, unlockAudio: vi.fn() }));
 vi.mock("@/lib/obd", () => ({ ElmConnection: class {
@@ -14,10 +20,45 @@ vi.mock("@/lib/obd", () => ({ ElmConnection: class {
   disconnect = fake.disconnect;
 } }));
 
-beforeEach(() => { localStorage.clear(); fake.speed = 60; fake.throttle = 25; fake.voltage = 14.2; vi.clearAllMocks(); });
-afterEach(cleanup);
+beforeEach(() => {
+  localStorage.clear(); fake.speed = 60; fake.throttle = 25; fake.voltage = 14.2; vi.clearAllMocks();
+  pip.open.mockResolvedValue({ getTracks: () => [] });
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({} as CanvasRenderingContext2D);
+});
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe("protecões do painel", () => {
+  it("não abre PiP ao conectar com a chavinha desligada por padrão", async () => {
+    render(<Dashboard />);
+    fireEvent.click(screen.getByRole("button", { name: "Conectar OBD2" }));
+    await screen.findByText("Conectado: OBDLE");
+    expect(pip.open).not.toHaveBeenCalled();
+  });
+  it("salva a escolha e abre PiP no toque em conectar; fechar mantém o leitor conectado", async () => {
+    const view = render(<Dashboard />);
+    fireEvent.click(screen.getByRole("button", { name: "Ajustes" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Abrir janela flutuante ao tocar em Conectar" }));
+    expect(JSON.parse(localStorage.getItem("autoPip") ?? "false")).toBe(true);
+    view.unmount();
+    render(<Dashboard />);
+    expect(pip.open).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Conectar OBD2" }));
+    expect(pip.open).toHaveBeenCalledTimes(1);
+    await screen.findByText("Conectado: OBDLE");
+    fireEvent.click(screen.getByRole("button", { name: "Fechar flutuante" }));
+    await screen.findByRole("button", { name: "Janela flutuante" });
+    expect(screen.getByText("Conectado: OBDLE")).toBeInTheDocument();
+    expect(fake.disconnect).not.toHaveBeenCalled();
+  });
+  it("continua conectando se o navegador bloquear PiP", async () => {
+    localStorage.setItem("autoPip", "true");
+    pip.open.mockRejectedValue(new Error("NotAllowedError"));
+    render(<Dashboard />);
+    fireEvent.click(screen.getByRole("button", { name: "Conectar OBD2" }));
+    await screen.findByText("Conectado: OBDLE");
+    expect(pip.open).toHaveBeenCalledTimes(1);
+    expect(fake.disconnect).not.toHaveBeenCalled();
+  });
   it("sem leitor não simula nem apita, mesmo com limite de alarme baixo", async () => {
     localStorage.setItem("limits", JSON.stringify({ coldUntil: 75, warnFrom: 80, alarmFrom: 85 }));
     render(<Dashboard />);

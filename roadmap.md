@@ -11,6 +11,7 @@
 - [x] Alerta de velocidade (radar) ajustável
 - [x] App instalável pelo Chrome (ícone na tela inicial)
 - [x] Janela flutuante (Picture-in-Picture via navegador)
+- [x] Chavinha salva para abrir a janela flutuante ao tocar em Conectar, desligada por padrão
 ## Evoluções futuras (fora desta etapa)
 - [ ] Empacotar como APK Android (alarme em 2º plano) — adiado pelo usuário
 - [ ] Temas visuais inspirados em painéis clássicos (Fiat, Volkswagen)

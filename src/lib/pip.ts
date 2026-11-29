@@ -104,6 +104,7 @@ export async function openPipWindow(canvas: HTMLCanvasElement, video: HTMLVideoE
   video.muted = true;
   video.playsInline = true;
   video.srcObject = stream;
+  try {
   await video.play();
   if (video.readyState < 1) {
     await new Promise<void>((resolve) => {
@@ -114,6 +115,12 @@ export async function openPipWindow(canvas: HTMLCanvasElement, video: HTMLVideoE
   }
   await video.requestPictureInPicture();
   return stream;
+  } catch (error) {
+    stream.getTracks().forEach((track) => track.stop());
+    video.pause();
+    video.srcObject = null;
+    throw error;
+  }
 }
 
 export async function closePipWindow(video: HTMLVideoElement | null, stream: MediaStream | null): Promise<void> {
