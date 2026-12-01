@@ -12,8 +12,9 @@
 - [x] App instalável pelo Chrome (ícone na tela inicial)
 - [x] Janela flutuante (Picture-in-Picture via navegador)
 - [x] Chavinha salva para abrir a janela flutuante ao tocar em Conectar, desligada por padrão
+- [x] Estrutura Android nativa (Capacitor) e automação para gerar APK
 ## Evoluções futuras (fora desta etapa)
-- [ ] Empacotar como APK Android (alarme em 2º plano) — adiado pelo usuário
+- [ ] Plugin nativo de Bluetooth em 2º plano (Foreground Service) no APK
 - [ ] Temas visuais inspirados em painéis clássicos (Fiat, Volkswagen)
 - [ ] Aba de gastos (combustível, R$/km, manutenções)
 - [ ] GPS: limite por via + marcar radares
