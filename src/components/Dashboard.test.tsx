@@ -8,6 +8,15 @@ vi.mock("@/lib/pip", () => ({
   drawPipFrame: vi.fn(), openPipWindow: pip.open, closePipWindow: pip.close,
 }));
 
+const guard = vi.hoisted(() => ({
+  native: false, start: vi.fn(), update: vi.fn(), stop: vi.fn(), alarm: vi.fn(), pip: vi.fn(),
+}));
+vi.mock("@/lib/nativeGuard", () => ({
+  isNativeAndroid: () => guard.native,
+  startNativeMonitor: guard.start, updateNativeMonitor: guard.update,
+  stopNativeMonitor: guard.stop, playNativeAlarm: guard.alarm, enterNativePip: guard.pip,
+}));
+
 const fake = vi.hoisted(() => ({ speed: 60, throttle: 25, voltage: 14.2, disconnect: vi.fn(), beep: vi.fn() }));
 vi.mock("@/lib/alarm", () => ({ beep: fake.beep, unlockAudio: vi.fn() }));
 vi.mock("@/lib/obd", () => ({ ElmConnection: class {
@@ -21,8 +30,9 @@ vi.mock("@/lib/obd", () => ({ ElmConnection: class {
 } }));
 
 beforeEach(() => {
-  localStorage.clear(); fake.speed = 60; fake.throttle = 25; fake.voltage = 14.2; vi.clearAllMocks();
+  localStorage.clear(); fake.speed = 60; fake.throttle = 25; fake.voltage = 14.2; guard.native = false; vi.clearAllMocks();
   pip.open.mockResolvedValue({ getTracks: () => [] });
+  guard.pip.mockResolvedValue(true);
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({} as CanvasRenderingContext2D);
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
@@ -113,5 +123,20 @@ describe("protecões do painel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Ajustes" }));
     fireEvent.click(screen.getByRole("button", { name: "Reduzir voltagem" }));
     await screen.findByText("14.1");
+  });
+  it("no APK Android inicia vigilância em 2º plano, usa PiP nativo e para ao desconectar", async () => {
+    guard.native = true;
+    fake.speed = 0;
+    render(<Dashboard />);
+    fireEvent.click(screen.getByRole("button", { name: "Conectar OBD2" }));
+    await screen.findByText("Conectado: OBDLE");
+    expect(guard.start).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Janela flutuante" }));
+    await waitFor(() => expect(guard.pip).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole("button", { name: "Ajustes" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Desconectar leitor" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Desconectar leitor" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirmar desconexão" }));
+    await waitFor(() => expect(guard.stop).toHaveBeenCalledTimes(1));
   });
 });

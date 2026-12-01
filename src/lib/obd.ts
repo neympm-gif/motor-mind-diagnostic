@@ -1,4 +1,7 @@
-// Conexão Web Bluetooth (BLE) com adaptadores ELM327.
+// Conexão Bluetooth BLE com adaptadores ELM327 (Capacitor nativo no APK e Web Bluetooth no navegador).
+import { Capacitor } from "@capacitor/core";
+import { BleClient } from "@capacitor-community/bluetooth-le";
+
 const SERVICES = [
   "0000fff0-0000-1000-8000-00805f9b34fb",
   "0000ffe0-0000-1000-8000-00805f9b34fb",
@@ -33,41 +36,110 @@ export interface ObdReading {
   throttle?: number; voltage?: number; closedLoop?: boolean; decelCut?: boolean;
 }
 
+export type NativeObdDevice = { id: string; name?: string; native: true };
+export type ObdDevice = BluetoothDevice | NativeObdDevice;
+
+function isNativeDevice(d: ObdDevice): d is NativeObdDevice {
+  return "native" in d && d.native === true;
+}
+
+const NATIVE_ID_KEY = "lastNativeObdId";
+const NATIVE_NAME_KEY = "lastNativeObdName";
+
 export class ElmConnection {
   private notify?: BluetoothRemoteGATTCharacteristic;
   private write?: BluetoothRemoteGATTCharacteristic;
+  private nativeChannel?: { deviceId: string; service: string; notify: string; write: string; withResponse: boolean };
   private buffer = "";
   private resolver?: (s: string) => void;
   private hasMaf?: boolean;
-  device?: BluetoothDevice;
+  device?: ObdDevice;
   vin?: string;
   onDisconnect?: () => void;
   private handleDisconnect = () => { this.resolver?.(""); this.onDisconnect?.(); };
-  private handleNotification = (event: Event) => {
-    const value = (event.target as BluetoothRemoteGATTCharacteristic).value;
-    if (!value) return;
-    this.buffer += new TextDecoder().decode(value);
+  private feedBytes(view: DataView) {
+    this.buffer += new TextDecoder().decode(view);
     if (this.buffer.includes(">")) {
       const out = this.buffer.replace(/>/g, "").trim();
       this.buffer = "";
       this.resolver?.(out);
     }
+  }
+  private handleNotification = (event: Event) => {
+    const value = (event.target as BluetoothRemoteGATTCharacteristic).value;
+    if (value) this.feedBytes(value);
   };
 
-  static supported() { return typeof navigator !== "undefined" && "bluetooth" in navigator; }
+  static supported() { return Capacitor.isNativePlatform() || (typeof navigator !== "undefined" && "bluetooth" in navigator); }
 
   /** Retoma somente o leitor autorizado e usado com sucesso, nunca outro aparelho. */
-  static async lastDevice(): Promise<BluetoothDevice | undefined> {
+  static async lastDevice(): Promise<ObdDevice | undefined> {
     if (!this.supported()) return undefined;
+    if (Capacitor.isNativePlatform()) {
+      const id = localStorage.getItem(NATIVE_ID_KEY);
+      if (!id) return undefined;
+      return { id, name: localStorage.getItem(NATIVE_NAME_KEY) ?? "ELM327", native: true };
+    }
     const bt = navigator.bluetooth as Bluetooth & { getDevices?: () => Promise<BluetoothDevice[]> };
     const id = localStorage.getItem("lastObdId");
     if (!id || !bt.getDevices) return undefined;
     return (await bt.getDevices()).find((d) => d.id === id);
   }
 
-  async connect(known?: BluetoothDevice) {
-    this.device = known ?? await navigator.bluetooth.requestDevice({ filters: READER_FILTERS, optionalServices: SERVICES });
-    const gatt = this.device.gatt;
+  private async initElm() {
+    for (const cmd of ["ATWS", "ATE0", "ATL0", "ATS0", "ATH0", "ATSP0"]) await this.send(cmd);
+    const response = await this.send("0100", 5000);
+    if (!/4100/i.test(response.replace(/\s/g, ""))) throw new Error("Leitor conectado, mas a central não respondeu; confira a chave do carro");
+    this.vin = parseVin(await this.send("0902", 3000));
+  }
+
+  private async connectNative(known?: NativeObdDevice) {
+    await BleClient.initialize({ androidNeverForLocation: true });
+    const picked = known
+      ? { deviceId: known.id, name: known.name }
+      : await BleClient.requestDevice({ optionalServices: SERVICES });
+    this.device = { id: picked.deviceId, name: picked.name ?? "ELM327", native: true };
+    await BleClient.connect(picked.deviceId, () => this.handleDisconnect(), { timeout: 10000 });
+    const services = await BleClient.getServices(picked.deviceId);
+    const wanted = new Set(SERVICES.map((s) => s.toLowerCase()));
+    for (const svc of services) {
+      if (!wanted.has(svc.uuid.toLowerCase())) continue;
+      let notifyUuid = "";
+      let writeUuid = "";
+      let withResponse = true;
+      for (const ch of svc.characteristics) {
+        if (!notifyUuid && (ch.properties.notify || ch.properties.indicate)) notifyUuid = ch.uuid;
+        if (!writeUuid && (ch.properties.write || ch.properties.writeWithoutResponse)) {
+          writeUuid = ch.uuid;
+          withResponse = Boolean(ch.properties.write);
+        }
+      }
+      if (notifyUuid && writeUuid) {
+        this.nativeChannel = { deviceId: picked.deviceId, service: svc.uuid, notify: notifyUuid, write: writeUuid, withResponse };
+        break;
+      }
+    }
+    if (!this.nativeChannel) throw new Error("Adaptador sem canal BLE compatível");
+    await BleClient.startNotifications(
+      this.nativeChannel.deviceId,
+      this.nativeChannel.service,
+      this.nativeChannel.notify,
+      (value) => this.feedBytes(value),
+    );
+    await this.initElm();
+    localStorage.setItem(NATIVE_ID_KEY, picked.deviceId);
+    localStorage.setItem(NATIVE_NAME_KEY, picked.name ?? "ELM327");
+  }
+
+  async connect(known?: ObdDevice) {
+    if (Capacitor.isNativePlatform()) {
+      await this.connectNative(known && isNativeDevice(known) ? known : undefined);
+      return;
+    }
+    const webKnown = known && !isNativeDevice(known) ? known : undefined;
+    const dev = webKnown ?? await navigator.bluetooth.requestDevice({ filters: READER_FILTERS, optionalServices: SERVICES });
+    this.device = dev;
+    const gatt = dev.gatt;
     if (!gatt) throw new Error("Leitor sem Bluetooth BLE compatível");
     let server: BluetoothRemoteGATTServer | undefined;
     for (let i = 0; i < 3 && !server; i++) {
@@ -88,25 +160,34 @@ export class ElmConnection {
     if (!this.notify || !this.write) throw new Error("Adaptador sem canal BLE compatível");
     this.notify.addEventListener("characteristicvaluechanged", this.handleNotification);
     await this.notify.startNotifications();
-    for (const cmd of ["ATWS", "ATE0", "ATL0", "ATS0", "ATH0", "ATSP0"]) await this.send(cmd);
-    const response = await this.send("0100", 5000);
-    if (!/4100/i.test(response.replace(/\s/g, ""))) throw new Error("Leitor conectado, mas a central não respondeu; confira a chave do carro");
-    this.vin = parseVin(await this.send("0902", 3000));
-    localStorage.setItem("lastObdId", this.device.id);
-    this.device.addEventListener("gattserverdisconnected", this.handleDisconnect);
+    await this.initElm();
+    localStorage.setItem("lastObdId", dev.id);
+    dev.addEventListener("gattserverdisconnected", this.handleDisconnect);
   }
 
   send(cmd: string, timeout = 2500): Promise<string> {
+    const native = this.nativeChannel;
+    const webDev = this.device && !isNativeDevice(this.device) ? this.device : undefined;
     const write = this.write;
-    if (!write || !this.device?.gatt?.connected) return Promise.resolve("");
+    if (!native && (!write || !webDev?.gatt?.connected)) return Promise.resolve("");
     return new Promise((resolve) => {
       this.buffer = "";
       const finish = (value: string) => { clearTimeout(timer); this.resolver = undefined; resolve(value); };
       const timer = setTimeout(() => finish(""), timeout);
       this.resolver = finish;
       const bytes = new TextEncoder().encode(cmd + "\r");
-      const operation = write.properties.write ? write.writeValueWithResponse(bytes) : write.writeValueWithoutResponse(bytes);
-      operation.catch(() => finish(""));
+      if (native) {
+        const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        const op = native.withResponse
+          ? BleClient.write(native.deviceId, native.service, native.write, view)
+          : BleClient.writeWithoutResponse(native.deviceId, native.service, native.write, view);
+        op.catch(() => finish(""));
+      } else if (write) {
+        const operation = write.properties.write ? write.writeValueWithResponse(bytes) : write.writeValueWithoutResponse(bytes);
+        operation.catch(() => finish(""));
+      } else {
+        finish("");
+      }
     });
   }
 
@@ -147,10 +228,18 @@ export class ElmConnection {
   /** Solta o canal BLE sem enviar comandos concorrentes à leitura em andamento. */
   async disconnect() {
     this.onDisconnect = undefined;
-    this.device?.removeEventListener("gattserverdisconnected", this.handleDisconnect);
-    this.notify?.removeEventListener("characteristicvaluechanged", this.handleNotification);
     this.resolver?.("");
+    if (this.nativeChannel) {
+      const ch = this.nativeChannel;
+      this.nativeChannel = undefined;
+      try { await BleClient.stopNotifications(ch.deviceId, ch.service, ch.notify); } catch { /* leitor já desligado */ }
+      try { await BleClient.disconnect(ch.deviceId); } catch { /* já desconectado */ }
+      return;
+    }
+    const webDev = this.device && !isNativeDevice(this.device) ? this.device : undefined;
+    webDev?.removeEventListener("gattserverdisconnected", this.handleDisconnect);
+    this.notify?.removeEventListener("characteristicvaluechanged", this.handleNotification);
     try { await this.notify?.stopNotifications(); } catch { /* leitor já desligado */ }
-    this.device?.gatt?.disconnect();
+    webDev?.gatt?.disconnect();
   }
 }

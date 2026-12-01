@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { Capacitor } from "@capacitor/core";
 import { ElmConnection, READER_FILTERS, parseVin, parseVoltage } from "./obd";
 
 afterEach(() => { localStorage.clear(); vi.unstubAllGlobals(); });
@@ -21,6 +22,14 @@ describe("seleção do leitor", () => {
     const reader = { id: "reader", name: "OBDLE" };
     vi.stubGlobal("navigator", { bluetooth: { getDevices: async () => [{ id: "headphones" }, reader] } });
     expect(await ElmConnection.lastDevice()).toBe(reader);
+  });
+  it("no APK nativo lembra o último leitor salvo sem precisar de Web Bluetooth", async () => {
+    const spy = vi.spyOn(Capacitor, "isNativePlatform").mockReturnValue(true);
+    localStorage.setItem("lastNativeObdId", "AA:BB:CC:DD:EE:FF");
+    localStorage.setItem("lastNativeObdName", "OBDBLE");
+    expect(ElmConnection.supported()).toBe(true);
+    expect(await ElmConnection.lastDevice()).toEqual({ id: "AA:BB:CC:DD:EE:FF", name: "OBDBLE", native: true });
+    spy.mockRestore();
   });
 });
 

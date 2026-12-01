@@ -8,10 +8,11 @@ import {
   FUEL_SPECS, SensorKey, TempLimits, calibratedVoltage, effectiveMaf, injectionMs, isCutOff, kmPerLiter,
   litersPerHour, moveVisibleItem, overSpeed, syncSensorOrder, tempZone, toggleVisibleSensor, voltageColor,
 } from "@/lib/engine";
-import { ElmConnection, ObdReading } from "@/lib/obd";
+import { ElmConnection, ObdDevice, ObdReading } from "@/lib/obd";
 import { beep, unlockAudio } from "@/lib/alarm";
 import { DEFAULT_SIMULATION, canDisconnect, readingsActive } from "@/lib/connectionPolicy";
 import { PIP_HEIGHT, PIP_WIDTH, PipSnapshot, closePipWindow, drawPipFrame, openPipWindow, pipSupported } from "@/lib/pip";
+import { enterNativePip, isNativeAndroid, playNativeAlarm, startNativeMonitor, stopNativeMonitor, updateNativeMonitor } from "@/lib/nativeGuard";
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from "@/components/ui/alert-dialog";
 
 const ZONE_COLOR = {
@@ -83,6 +84,7 @@ const Dashboard = () => {
       clearTimeout(retryTimer.current);
       void activeConnection.current?.disconnect();
       void closePipWindow(pipVideo.current, pipStream.current);
+      void stopNativeMonitor();
       pipStream.current = null;
     };
   }, []);
@@ -134,7 +136,8 @@ const Dashboard = () => {
   const over = overSpeed(data.speed, speedLimit, speedAlert);
   useEffect(() => {
     if (!sound || !active || !over) return;
-    beep(1200, 150); const id = setInterval(() => beep(1200, 150), 1500);
+    const ring = () => { beep(1200, 150); void playNativeAlarm("speed"); };
+    ring(); const id = setInterval(ring, 1500);
     return () => clearInterval(id);
   }, [over, sound, active]);
 
@@ -142,11 +145,23 @@ const Dashboard = () => {
 
   useEffect(() => {
     if (!sound || !active || zone !== "critical") return;
-    beep(); const id = setInterval(() => beep(), 600);
+    const ring = () => { beep(); void playNativeAlarm("critical"); };
+    ring(); const id = setInterval(ring, 600);
     return () => clearInterval(id);
   }, [zone, sound, active]);
 
-  const openConn = async (known?: BluetoothDevice) => {
+  // Mantém a notificação de vigilância atualizada em segundo plano no APK Android
+  const roundedTemp = Math.round(data.temp);
+  const roundedSpeed = Math.round(data.speed);
+  useEffect(() => {
+    if (!conn || !isNativeAndroid()) return;
+    const text = active
+      ? `${roundedTemp}°C – ${ZONE_TEXT[zone]} • ${roundedSpeed} km/h`
+      : "Conectado – aguardando leitura da central";
+    void updateNativeMonitor("Motor Protegido", text);
+  }, [conn, active, roundedTemp, roundedSpeed, zone]);
+
+  const openConn = async (known?: ObdDevice) => {
     if (connectionBusy.current || activeConnection.current || !mounted.current) return;
     clearTimeout(retryTimer.current);
     connectionBusy.current = true;
@@ -157,7 +172,7 @@ const Dashboard = () => {
     const attempt = generation.current;
     setStatus(known ? "Reconectando ao último leitor..." : "Conectando...");
     const c = new ElmConnection();
-    const retry = (device: BluetoothDevice) => {
+    const retry = (device: ObdDevice) => {
       retryTimer.current = setTimeout(() => {
         if (mounted.current && generation.current === attempt) void openConn(device);
       }, 5000);
@@ -180,6 +195,7 @@ const Dashboard = () => {
       setData(EMPTY_DATA);
       setConn(c);
       setStatus("Conectado: " + (c.device?.name ?? "ELM327"));
+      void startNativeMonitor("Motor Protegido", "Conectado – vigiando temperatura");
     } catch (error) {
       await c.disconnect();
       if (!mounted.current || attempt !== generation.current) return;
@@ -211,6 +227,7 @@ const Dashboard = () => {
     setSimulation(false);
     injSmooth.current = 0;
     await conn.disconnect();
+    await stopNativeMonitor();
     setStatus("Desconectado com segurança");
   };
 
@@ -263,6 +280,13 @@ const Dashboard = () => {
   const startPip = async () => {
     if (pipActive || pipOpening.current) return;
     setPipNote("");
+    if (isNativeAndroid()) {
+      const ok = await enterNativePip();
+      if (!ok) {
+        setPipNote("Ative Picture-in-Picture nas configurações do celular para o Motor Protegido.");
+      }
+      return;
+    }
     if (!pipSupported()) {
       setPipNote("Este navegador não aceita janela flutuante (PiP). Use o Chrome atualizado no Android.");
       return;

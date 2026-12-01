@@ -13,8 +13,8 @@
 - [x] Janela flutuante (Picture-in-Picture via navegador)
 - [x] Chavinha salva para abrir a janela flutuante ao tocar em Conectar, desligada por padrão
 - [x] Estrutura Android nativa (Capacitor) e automação para gerar APK
+- [x] Plugin nativo de Bluetooth BLE (reconexão automática), vigilância em 2º plano (Foreground Service + alarme nativo) e PiP nativo no APK
 ## Evoluções futuras (fora desta etapa)
-- [ ] Plugin nativo de Bluetooth em 2º plano (Foreground Service) no APK
 - [ ] Temas visuais inspirados em painéis clássicos (Fiat, Volkswagen)
 - [ ] Aba de gastos (combustível, R$/km, manutenções)
 - [ ] GPS: limite por via + marcar radares
