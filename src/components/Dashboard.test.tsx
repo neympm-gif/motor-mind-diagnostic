@@ -9,12 +9,13 @@ vi.mock("@/lib/pip", () => ({
 }));
 
 const guard = vi.hoisted(() => ({
-  native: false, start: vi.fn(), update: vi.fn(), stop: vi.fn(), alarm: vi.fn(), pip: vi.fn(),
+  native: false, start: vi.fn(), update: vi.fn(), stop: vi.fn(), alarm: vi.fn(), pip: vi.fn(), frame: vi.fn(),
 }));
 vi.mock("@/lib/nativeGuard", () => ({
   isNativeAndroid: () => guard.native,
   startNativeMonitor: guard.start, updateNativeMonitor: guard.update,
   stopNativeMonitor: guard.stop, playNativeAlarm: guard.alarm, enterNativePip: guard.pip,
+  updateNativePipFrame: guard.frame,
 }));
 
 const fake = vi.hoisted(() => ({ speed: 60, throttle: 25, voltage: 14.2, disconnect: vi.fn(), beep: vi.fn() }));
@@ -34,6 +35,7 @@ beforeEach(() => {
   pip.open.mockResolvedValue({ getTracks: () => [] });
   guard.pip.mockResolvedValue(true);
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({} as CanvasRenderingContext2D);
+  vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/png;base64,frame");
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
@@ -133,6 +135,10 @@ describe("protecões do painel", () => {
     expect(guard.start).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: "Janela flutuante" }));
     await waitFor(() => expect(guard.pip).toHaveBeenCalledTimes(1));
+    expect(guard.pip).toHaveBeenCalledWith("data:image/png;base64,frame", "data:image/png;base64,frame");
+    await waitFor(() => expect(guard.frame).toHaveBeenCalled());
+    act(() => { window.dispatchEvent(new CustomEvent("motorPipChanged", { detail: { active: false } })); });
+    expect(screen.getByRole("button", { name: "Janela flutuante" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Ajustes" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Desconectar leitor" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Desconectar leitor" }));

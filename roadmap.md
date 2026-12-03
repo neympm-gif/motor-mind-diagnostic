@@ -14,6 +14,8 @@
 - [x] Chavinha salva para abrir a janela flutuante ao tocar em Conectar, desligada por padrão
 - [x] Estrutura Android nativa (Capacitor) e automação para gerar APK
 - [x] Plugin nativo de Bluetooth BLE (reconexão automática), vigilância em 2º plano (Foreground Service + alarme nativo) e PiP nativo no APK
+- [x] Aplicar ícone combinado 99°C e janela flutuante esportiva com temperatura real (Web e APK); 58 testes passaram e PiP Web abriu/fechou em teste com simulação explícita
+- [ ] Validar PiP Android no telefone: depende da nova compilação APK no GitHub e instalação/teste no aparelho; sem SDK Android neste ambiente
 ## Evoluções futuras (fora desta etapa)
 - [ ] Temas visuais inspirados em painéis clássicos (Fiat, Volkswagen)
 - [ ] Aba de gastos (combustível, R$/km, manutenções)

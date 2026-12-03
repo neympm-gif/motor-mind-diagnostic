@@ -8,6 +8,9 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.util.Rational;
+import android.util.Base64;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import com.getcapacitor.JSObject;
@@ -64,6 +67,24 @@ public class MotorGuardPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void updatePipFrame(PluginCall call) {
+        Activity activity = getActivity();
+        Bitmap frame = decodeFrame(call.getString("frame", ""));
+        if (activity instanceof MainActivity && frame != null) {
+            activity.runOnUiThread(() -> ((MainActivity) activity).updatePipFrame(frame));
+        }
+        call.resolve();
+    }
+
+    private Bitmap decodeFrame(String frame) {
+        if (frame == null || !frame.startsWith("data:image/png;base64,") || frame.length() > 1000000) return null;
+        try {
+            byte[] bytes = Base64.decode(frame.substring(frame.indexOf(',') + 1), Base64.DEFAULT);
+            return BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+        } catch (Exception e) { return null; }
+    }
+
+    @PluginMethod
     public void enterPip(PluginCall call) {
         Activity activity = getActivity();
         JSObject ret = new JSObject();
@@ -74,13 +95,23 @@ public class MotorGuardPlugin extends Plugin {
         }
         activity.runOnUiThread(() -> {
             try {
+                Bitmap frame = decodeFrame(call.getString("frame", ""));
+                Bitmap placeholder = decodeFrame(call.getString("placeholder", ""));
+                if (!(activity instanceof MainActivity) || frame == null || placeholder == null) {
+                    ret.put("entered", false);
+                    call.resolve(ret);
+                    return;
+                }
+                ((MainActivity) activity).preparePip(frame, placeholder);
                 PictureInPictureParams params = new PictureInPictureParams.Builder()
-                    .setAspectRatio(new Rational(16, 10))
+                    .setAspectRatio(new Rational(7, 5))
                     .build();
                 boolean ok = activity.enterPictureInPictureMode(params);
+                if (!ok) ((MainActivity) activity).restoreDashboard();
                 ret.put("entered", ok);
                 call.resolve(ret);
             } catch (Exception e) {
+                if (activity instanceof MainActivity) ((MainActivity) activity).restoreDashboard();
                 ret.put("entered", false);
                 call.resolve(ret);
             }

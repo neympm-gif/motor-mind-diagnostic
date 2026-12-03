@@ -12,7 +12,7 @@ import { ElmConnection, ObdDevice, ObdReading } from "@/lib/obd";
 import { beep, unlockAudio } from "@/lib/alarm";
 import { DEFAULT_SIMULATION, canDisconnect, readingsActive } from "@/lib/connectionPolicy";
 import { PIP_HEIGHT, PIP_WIDTH, PipSnapshot, closePipWindow, drawPipFrame, openPipWindow, pipSupported } from "@/lib/pip";
-import { enterNativePip, isNativeAndroid, playNativeAlarm, startNativeMonitor, stopNativeMonitor, updateNativeMonitor } from "@/lib/nativeGuard";
+import { enterNativePip, isNativeAndroid, playNativeAlarm, startNativeMonitor, stopNativeMonitor, updateNativeMonitor, updateNativePipFrame } from "@/lib/nativeGuard";
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from "@/components/ui/alert-dialog";
 
 const ZONE_COLOR = {
@@ -253,7 +253,10 @@ const Dashboard = () => {
     if (!pipActive) return;
     const renderFrame = () => {
       const ctx = pipCanvas.current?.getContext("2d");
-      if (ctx) drawPipFrame(ctx, { ...latestPip.current, blinkOn: pipBlink.current });
+      if (ctx) {
+        drawPipFrame(ctx, { ...latestPip.current, blinkOn: pipBlink.current });
+        if (isNativeAndroid() && pipCanvas.current) void updateNativePipFrame(pipCanvas.current.toDataURL("image/png"));
+      }
     };
     renderFrame();
     const id = setInterval(() => {
@@ -262,6 +265,15 @@ const Dashboard = () => {
     }, 450);
     return () => clearInterval(id);
   }, [pipActive, active, data.temp, data.speed, data.rpm, volts, zone, over, speedLimit, cut]);
+
+  useEffect(() => {
+    const onNativeChange = (event: Event) => {
+      const detail = (event as CustomEvent<{ active: boolean }>).detail;
+      if (detail) setPipActive(detail.active);
+    };
+    window.addEventListener("motorPipChanged", onNativeChange);
+    return () => window.removeEventListener("motorPipChanged", onNativeChange);
+  }, []);
 
   useEffect(() => {
     const video = pipVideo.current;
@@ -281,9 +293,19 @@ const Dashboard = () => {
     if (pipActive || pipOpening.current) return;
     setPipNote("");
     if (isNativeAndroid()) {
-      const ok = await enterNativePip();
-      if (!ok) {
-        setPipNote("Ative Picture-in-Picture nas configurações do celular para o Motor Protegido.");
+      const canvas = pipCanvas.current;
+      const ctx = canvas?.getContext("2d");
+      if (!canvas || !ctx) return;
+      pipOpening.current = true;
+      try {
+        drawPipFrame(ctx, { ...latestPip.current, active: false });
+        const placeholder = canvas.toDataURL("image/png");
+        drawPipFrame(ctx, latestPip.current);
+        const ok = await enterNativePip(canvas.toDataURL("image/png"), placeholder);
+        setPipActive(ok);
+        if (!ok) setPipNote("Ative Picture-in-Picture nas configurações do celular para o Motor Protegido.");
+      } finally {
+        pipOpening.current = false;
       }
       return;
     }

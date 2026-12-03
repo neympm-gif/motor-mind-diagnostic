@@ -15,14 +15,12 @@ export interface PipSnapshot {
 }
 
 export const PIP_WIDTH = 420;
-export const PIP_HEIGHT = 240;
+export const PIP_HEIGHT = 300;
 
-const ZONE_HEX: Record<TempZone, string> = {
-  cold: "#3399ff",
-  normal: "#17cf64",
-  warn: "#ff9500",
-  critical: "#ee2b2b",
-};
+function pipColor(role: string): string {
+  const value = getComputedStyle(document.documentElement).getPropertyValue(`--${role}`).trim();
+  return `hsl(${value})`;
+}
 
 export function pipSupported(): boolean {
   return (
@@ -59,44 +57,62 @@ export function formatPipValues(s: PipSnapshot) {
 export function drawPipFrame(ctx: CanvasRenderingContext2D, s: PipSnapshot): void {
   const w = PIP_WIDTH;
   const h = PIP_HEIGHT;
-  const accent = s.active ? ZONE_HEX[s.zone] : "#7a869a";
+  const colors = {
+    background: pipColor("background"), track: pipColor("gauge-track"),
+    text: pipColor("foreground"), muted: pipColor("muted-foreground"),
+    primary: pipColor("primary"), cold: pipColor("cold"), normal: pipColor("success"),
+    warn: pipColor("warning"), critical: pipColor("destructive"),
+  };
+  const accent = s.active ? colors[s.zone] : colors.muted;
   const criticalFlash = s.active && s.zone === "critical" && Boolean(s.blinkOn);
   const values = formatPipValues(s);
 
-  ctx.fillStyle = criticalFlash ? "#3a0b0b" : "#0c0f14";
+  ctx.fillStyle = colors.background;
   ctx.fillRect(0, 0, w, h);
-
-  ctx.strokeStyle = s.active && s.overSpeed && s.blinkOn ? "#ff9500" : accent;
-  ctx.lineWidth = s.active && s.zone === "critical" ? 10 : 6;
-  ctx.strokeRect(4, 4, w - 8, h - 8);
-
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-
-  ctx.fillStyle = s.active && s.overSpeed ? "#ff9500" : accent;
-  ctx.font = "700 20px Orbitron, sans-serif";
-  ctx.fillText(values.header, w / 2, 34, w - 28);
-
+  const cx = w / 2, cy = 120, radius = 85;
+  const start = Math.PI * 0.78, sweep = Math.PI * 1.44;
+  const arc = (from: number, to: number, color: string, width = 12) => {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, start + sweep * from, start + sweep * to);
+    ctx.stroke();
+  };
+  arc(0, 1, colors.track, 16);
+  if (criticalFlash) arc(0, 1, colors.critical, 16);
+  else {
+    arc(0, 0.25, colors.primary);
+    arc(0.27, 0.64, colors.normal);
+    arc(0.66, 0.81, colors.warn);
+    arc(0.83, 1, colors.critical);
+  }
+  if (s.active) {
+    const angle = start + sweep * Math.min(1, Math.max(0, (s.temp - 40) / 80));
+    ctx.strokeStyle = colors.critical;
+    ctx.lineWidth = 7;
+    ctx.beginPath(); ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.cos(angle) * 68, cy + Math.sin(angle) * 68); ctx.stroke();
+    ctx.fillStyle = colors.primary;
+    ctx.beginPath(); ctx.arc(cx, cy, 10, 0, Math.PI * 2); ctx.fill();
+  }
   ctx.fillStyle = accent;
-  ctx.font = "900 104px Orbitron, sans-serif";
-  ctx.fillText(values.tempText, w / 2, 122, w - 24);
-
-  ctx.strokeStyle = "#242c38";
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(20, 184);
-  ctx.lineTo(w - 20, 184);
-  ctx.stroke();
-
-  ctx.font = "700 24px Inter, sans-serif";
-  ctx.fillStyle = s.active && s.overSpeed ? "#ff9500" : "#e6ffff";
-  ctx.fillText(values.speedText, w * 0.2, 212, w * 0.34);
-
-  ctx.fillStyle = "#c8f0f0";
-  ctx.fillText(values.rpmText, w * 0.54, 212, w * 0.32);
-
-  ctx.fillStyle = s.cutOff ? "#17cf64" : "#9be8e8";
-  ctx.fillText(values.extraText, w * 0.85, 212, w * 0.26);
+  ctx.font = "900 68px Arial, sans-serif";
+  ctx.fillText(values.tempText, cx, 217, 310);
+  ctx.font = "700 16px Arial, sans-serif";
+  ctx.fillText(values.header, cx, 20, w - 20);
+  ctx.strokeStyle = colors.track;
+  ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(15, 248); ctx.lineTo(w - 15, 248); ctx.stroke();
+  ctx.font = "700 22px Arial, sans-serif";
+  ctx.fillStyle = s.active && s.overSpeed ? colors.warn : colors.text;
+  ctx.fillText(values.speedText, 72, 278, 125);
+  ctx.fillStyle = colors.text;
+  ctx.fillText(values.rpmText, 214, 278, 138);
+  ctx.fillStyle = s.cutOff ? colors.normal : colors.primary;
+  ctx.fillText(values.extraText, 353, 278, 112);
 }
 
 export async function openPipWindow(canvas: HTMLCanvasElement, video: HTMLVideoElement): Promise<MediaStream> {
