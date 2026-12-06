@@ -7,6 +7,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Build;
+import android.view.WindowManager;
 import android.util.Rational;
 import android.util.Base64;
 import android.graphics.Bitmap;
@@ -21,6 +22,40 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 
 @CapacitorPlugin(name = "MotorGuard")
 public class MotorGuardPlugin extends Plugin {
+
+    @PluginMethod
+    public void setScreenAwake(PluginCall call) {
+        Activity activity = getActivity();
+        if (activity == null) { call.reject("Activity unavailable"); return; }
+        boolean enabled = Boolean.TRUE.equals(call.getBoolean("enabled", true));
+        activity.runOnUiThread(() -> {
+            if (enabled) activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            else activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void setExitProtection(PluginCall call) {
+        Activity activity = getActivity();
+        if (!(activity instanceof MainActivity)) { call.reject("Activity unavailable"); return; }
+        boolean enabled = Boolean.TRUE.equals(call.getBoolean("enabled", true));
+        activity.runOnUiThread(() -> {
+            ((MainActivity) activity).setExitProtection(enabled);
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void finishApp(PluginCall call) {
+        Activity activity = getActivity();
+        if (activity == null) { call.reject("Activity unavailable"); return; }
+        activity.runOnUiThread(() -> {
+            activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            call.resolve();
+            activity.finishAndRemoveTask();
+        });
+    }
 
     @PluginMethod
     public void startMonitor(PluginCall call) {

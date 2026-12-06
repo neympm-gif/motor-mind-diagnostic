@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { Bluetooth, Check, ChevronDown, ChevronUp, Columns2, Gauge, LayoutGrid, PictureInPicture2, Settings2, Square, Volume2, VolumeX } from "lucide-react";
+import { Bluetooth, Check, ChevronDown, ChevronUp, Columns2, Gauge, LayoutGrid, PictureInPicture2, Power, Settings2, Square, Volume2, VolumeX } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { useScreenAwake } from "@/hooks/use-screen-awake";
+import { validSessionPin } from "@/lib/sessionProtection";
 import BigGauge from "./BigGauge";
 import SettingsPanel from "./SettingsPanel";
 import {
@@ -12,8 +15,8 @@ import { ElmConnection, ObdDevice, ObdReading } from "@/lib/obd";
 import { beep, unlockAudio } from "@/lib/alarm";
 import { DEFAULT_SIMULATION, canDisconnect, readingsActive } from "@/lib/connectionPolicy";
 import { PIP_HEIGHT, PIP_WIDTH, PipSnapshot, closePipWindow, drawPipFrame, openPipWindow, pipSupported } from "@/lib/pip";
-import { enterNativePip, isNativeAndroid, playNativeAlarm, startNativeMonitor, stopNativeMonitor, updateNativeMonitor, updateNativePipFrame } from "@/lib/nativeGuard";
-import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from "@/components/ui/alert-dialog";
+import { enterNativePip, finishNativeApp, isNativeAndroid, playNativeAlarm, setNativeExitProtection, startNativeMonitor, stopNativeMonitor, updateNativeMonitor, updateNativePipFrame } from "@/lib/nativeGuard";
+import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel } from "@/components/ui/alert-dialog";
 
 const ZONE_COLOR = {
   cold: "hsl(var(--cold))", normal: "hsl(var(--success))", warn: "hsl(var(--warning))", critical: "hsl(var(--destructive))",
@@ -38,6 +41,9 @@ const Dashboard = () => {
   const [mode, setMode] = useStored<"ponteiro" | "digital">("mode", "ponteiro");
   const [sound, setSound] = useStored("sound", true);
   const [autoPip, setAutoPip] = useStored("autoPip", false);
+  const [keepScreenOn, setKeepScreenOn] = useStored("keepScreenOn", true);
+  const [sessionStopped, setSessionStopped] = useState(false);
+  const screenState = useScreenAwake(keepScreenOn && !sessionStopped);
   const [order, setOrder] = useStored<SensorKey[]>("order", DEFAULT_ORDER);
   const [visible, setVisible] = useStored<SensorKey[]>("visibleSensors", DEFAULT_VISIBLE);
   const [columns, setColumns] = useStored<1 | 2>("columns", 1);
@@ -46,7 +52,10 @@ const Dashboard = () => {
   const [showSettings, setShowSettings] = useState(false);
   const [showPicker, setShowPicker] = useState(false);
   const [simulation, setSimulation] = useState(DEFAULT_SIMULATION);
-  const [confirmDisconnect, setConfirmDisconnect] = useState(false);
+  const [protectedAction, setProtectedAction] = useState<"disconnect" | "stop" | "screen" | null>(null);
+  const [pin, setPin] = useState("");
+  const [pinError, setPinError] = useState("");
+  const [ending, setEnding] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [vehicleNames, setVehicleNames] = useStored<Record<string, string>>("vehicleNames", {});
   const [data, setData] = useState(EMPTY_DATA);
@@ -73,6 +82,29 @@ const Dashboard = () => {
   const active = readingsActive(Boolean(conn), lastReadingAt, simulation, now);
   const parked = canDisconnect(data.speed, lastSpeedAt, now);
   const vehicleKey = conn?.vin ?? conn?.device?.id ?? "";
+
+  const requestProtectedAction = (action: "disconnect" | "stop" | "screen") => {
+    setPin("");
+    setPinError("");
+    setProtectedAction(action);
+  };
+
+  useEffect(() => {
+    void setNativeExitProtection(!sessionStopped);
+    const requestExit = () => requestProtectedAction("stop");
+    window.addEventListener("motorExitRequested", requestExit);
+    const beforeUnload = (event: BeforeUnloadEvent) => {
+      if (sessionStopped) return;
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", beforeUnload);
+    return () => {
+      void setNativeExitProtection(false);
+      window.removeEventListener("motorExitRequested", requestExit);
+      window.removeEventListener("beforeunload", beforeUnload);
+    };
+  }, [sessionStopped]);
 
   useEffect(() => {
     mounted.current = true;
@@ -166,6 +198,7 @@ const Dashboard = () => {
     clearTimeout(retryTimer.current);
     connectionBusy.current = true;
     setConnecting(true);
+    setSessionStopped(false);
     setSimulation(false);
     setLastReadingAt(0);
     setLastSpeedAt(0);
@@ -229,6 +262,47 @@ const Dashboard = () => {
     await conn.disconnect();
     await stopNativeMonitor();
     setStatus("Desconectado com segurança");
+  };
+
+  const confirmProtectedAction = async () => {
+    if (ending) return;
+    if (!validSessionPin(pin)) { setPinError("Senha incorreta."); return; }
+    if (protectedAction === "disconnect") {
+      if (!canDisconnect(data.speed, lastSpeedAt)) {
+        setPinError("Aguarde uma leitura recente de velocidade zero.");
+        return;
+      }
+      await disconnect();
+    } else if (protectedAction === "screen") {
+      setKeepScreenOn(false);
+    } else if (protectedAction === "stop") {
+      setEnding(true);
+      generation.current++;
+      clearTimeout(retryTimer.current);
+      const current = activeConnection.current;
+      activeConnection.current = null;
+      setConn(null);
+      setSimulation(false);
+      setSessionStopped(true);
+      setLastReadingAt(0);
+      setLastSpeedAt(0);
+      injSmooth.current = 0;
+      try {
+        await current?.disconnect();
+      } catch { /* reader may already be offline; deliberate stop must still finish */
+      } finally {
+        await stopNativeMonitor();
+        try { await closePipWindow(pipVideo.current, pipStream.current); } catch { /* window already closed */ }
+        pipStream.current = null;
+        setPipActive(false);
+        setStatus("Monitoramento encerrado por você");
+        await setNativeExitProtection(false);
+        await finishNativeApp();
+        setEnding(false);
+      }
+    }
+    setProtectedAction(null);
+    setPin("");
   };
 
   const spec = FUEL_SPECS[calibration.fuel];
@@ -395,12 +469,16 @@ const Dashboard = () => {
             {pipActive ? "Fechar flutuante" : "Janela flutuante"}
           </Button>
           <Button size="lg" variant="outline" onClick={() => setShowSettings((s) => !s)}><Settings2 className="mr-2" />Ajustes</Button>
+          <Button size="lg" variant="outline" disabled={sessionStopped || ending} onClick={() => requestProtectedAction("stop")}><Power className="mr-2" />Encerrar</Button>
           <Button size="lg" variant="outline" onClick={() => { unlockAudio(); setSound(!sound); }} aria-label="Som">
             {sound ? <Volume2 /> : <VolumeX />}
           </Button>
           <span className="text-sm text-muted-foreground">{simulation && !conn ? "Simulação ativa – dados fictícios" : status}</span>
         </div>
         {pipNote && <p className="text-sm text-warning">{pipNote}</p>}
+        <p className="text-sm text-muted-foreground" role="status">
+          {screenState === "active" ? "Tela acesa · encerramento protegido" : screenState === "unavailable" ? "Tela acesa indisponível — verifique as permissões ou atualize o APK" : sessionStopped ? "Monitoramento encerrado" : "Tela com suspensão automática · encerramento protegido"}
+        </p>
         <div className="fixed -left-[9999px] top-0 h-px w-px overflow-hidden opacity-0 pointer-events-none" aria-hidden="true">
           <canvas ref={pipCanvas} width={PIP_WIDTH} height={PIP_HEIGHT} />
           <video ref={pipVideo} muted playsInline />
@@ -434,9 +512,10 @@ const Dashboard = () => {
           <SettingsPanel
             connected={Boolean(conn)} connecting={connecting} parked={parked} simulation={simulation}
             autoPip={autoPip} onAutoPipChange={setAutoPip}
-            onSimulationChange={(enabled) => { setSimulation(enabled); injSmooth.current = 0; }}
+            keepScreenOn={keepScreenOn} onKeepScreenOnChange={(enabled) => { if (enabled) setKeepScreenOn(true); else requestProtectedAction("screen"); }}
+            onSimulationChange={(enabled) => { setSimulation(enabled); if (enabled) setSessionStopped(false); injSmooth.current = 0; }}
             vehicleName={vehicleNames[vehicleKey] ?? ""} onVehicleNameChange={(name) => setVehicleNames({ ...vehicleNames, [vehicleKey]: name })}
-            onRequestDisconnect={() => setConfirmDisconnect(true)} fontSize={fontSize} onFontSizeChange={setFontSize}
+            onRequestDisconnect={() => requestProtectedAction("disconnect")} fontSize={fontSize} onFontSizeChange={setFontSize}
             mode={mode} onModeChange={setMode} limits={limits} onLimitsChange={setLimits}
             calibration={calibration} onCalibrationChange={setCalibration}
             speedAlert={speedAlert} onSpeedAlertToggle={() => { unlockAudio(); setSpeedAlert(!speedAlert); }}
@@ -471,16 +550,21 @@ const Dashboard = () => {
           ))}
         </div>
       </div>
-      <AlertDialog open={confirmDisconnect} onOpenChange={setConfirmDisconnect}>
+      <AlertDialog open={protectedAction !== null} onOpenChange={(open) => { if (!open && !ending) { setProtectedAction(null); setPin(""); } }}>
         <AlertDialogContent>
+          <form onSubmit={(event) => { event.preventDefault(); void confirmProtectedAction(); }} className="space-y-4">
           <AlertDialogHeader>
-            <AlertDialogTitle>Desconectar do leitor OBD2?</AlertDialogTitle>
-            <AlertDialogDescription>A leitura e os avisos de temperatura serão interrompidos. Confirme somente com o carro parado.</AlertDialogDescription>
+            <AlertDialogTitle>{protectedAction === "screen" ? "Permitir que a tela apague?" : protectedAction === "stop" ? "Encerrar o Motor Protegido?" : "Desconectar do leitor OBD2?"}</AlertDialogTitle>
+            <AlertDialogDescription>{protectedAction === "screen" ? "A suspensão automática da tela será liberada; o monitoramento não será encerrado." : "A leitura e os avisos de temperatura serão interrompidos. Confirme somente após estacionar em segurança."}</AlertDialogDescription>
           </AlertDialogHeader>
+          <label htmlFor="session-pin" className="block font-semibold">Senha de confirmação</label>
+          <Input id="session-pin" type="password" inputMode="numeric" autoComplete="off" maxLength={4} value={pin} disabled={ending} aria-invalid={Boolean(pinError)} aria-describedby={pinError ? "pin-error" : undefined} onChange={(event) => { setPin(event.target.value.replace(/\D/g, "")); setPinError(""); }} />
+          {pinError && <p id="pin-error" className="text-sm text-destructive" role="alert">{pinError}</p>}
           <AlertDialogFooter>
-            <AlertDialogCancel>Manter conectado</AlertDialogCancel>
-            <AlertDialogAction disabled={!parked} onClick={() => void disconnect()}>Confirmar desconexão</AlertDialogAction>
+            <AlertDialogCancel disabled={ending}>{protectedAction === "disconnect" ? "Manter conectado" : "Cancelar"}</AlertDialogCancel>
+            <Button type="submit" disabled={ending || (protectedAction === "disconnect" && !parked)}>{ending ? "Encerrando..." : protectedAction === "screen" ? "Liberar suspensão" : protectedAction === "stop" ? "Confirmar encerramento" : "Confirmar desconexão"}</Button>
           </AlertDialogFooter>
+          </form>
         </AlertDialogContent>
       </AlertDialog>
     </div>

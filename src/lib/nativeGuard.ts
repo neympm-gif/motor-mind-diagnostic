@@ -1,6 +1,9 @@
 import { Capacitor, registerPlugin } from "@capacitor/core";
 
 interface MotorGuardPlugin {
+  setScreenAwake(options: { enabled: boolean }): Promise<void>;
+  setExitProtection(options: { enabled: boolean }): Promise<void>;
+  finishApp(): Promise<void>;
   startMonitor(options: { title: string; text: string }): Promise<void>;
   updateMonitor(options: { title: string; text: string }): Promise<void>;
   stopMonitor(): Promise<void>;
@@ -13,6 +16,21 @@ const MotorGuard = registerPlugin<MotorGuardPlugin>("MotorGuard");
 
 export function isNativeAndroid(): boolean {
   return Capacitor.isNativePlatform() && Capacitor.getPlatform() === "android";
+}
+
+export async function setNativeScreenAwake(enabled: boolean): Promise<boolean> {
+  if (!isNativeAndroid()) return false;
+  try { await MotorGuard.setScreenAwake({ enabled }); return true; } catch { return false; }
+}
+
+export async function setNativeExitProtection(enabled: boolean): Promise<void> {
+  if (!isNativeAndroid()) return;
+  try { await MotorGuard.setExitProtection({ enabled }); } catch { /* old APK needs update */ }
+}
+
+export async function finishNativeApp(): Promise<void> {
+  if (!isNativeAndroid()) return;
+  try { await MotorGuard.finishApp(); } catch { /* monitoring is already stopped */ }
 }
 
 export async function startNativeMonitor(title: string, text: string): Promise<void> {

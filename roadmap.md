@@ -1,4 +1,6 @@
 # Roadmap
+- [ ] Manter tela acesa com opção configurável e trava de encerramento por PIN; não confundir perda de Bluetooth com ignição desligada
+- [ ] Orientar separação da conversa de automação em nova conversa
 - [x] Simulação desligada ao abrir; desconectado sem leituras ou alarmes
 - [x] Desconexão protegida, somente parado e com confirmação
 - [x] Lista restrita a leitores OBD e reconexão ao último leitor com o app aberto

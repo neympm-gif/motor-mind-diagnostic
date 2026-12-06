@@ -8,13 +8,16 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.widget.ImageView;
+import androidx.activity.OnBackPressedCallback;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
     private ImageView pipPanel;
     private Bitmap placeholder;
     private long lastFrameAt;
+    private OnBackPressedCallback exitProtection;
     private final Handler pipHandler = new Handler(Looper.getMainLooper());
     private final Runnable staleCheck = new Runnable() {
         @Override public void run() {
@@ -29,6 +32,13 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(MotorGuardPlugin.class);
         super.onCreate(savedInstanceState);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        exitProtection = new OnBackPressedCallback(true) {
+            @Override public void handleOnBackPressed() {
+                if (bridge != null) bridge.triggerWindowJSEvent("motorExitRequested", "{}");
+            }
+        };
+        getOnBackPressedDispatcher().addCallback(this, exitProtection);
         pipPanel = new ImageView(this);
         pipPanel.setScaleType(ImageView.ScaleType.FIT_CENTER);
         pipPanel.setBackgroundColor(getColor(R.color.ic_launcher_background));
@@ -42,6 +52,10 @@ public class MainActivity extends BridgeActivity {
         pipPanel.setVisibility(View.VISIBLE);
         pipHandler.removeCallbacks(staleCheck);
         pipHandler.postDelayed(staleCheck, 1000);
+    }
+
+    public void setExitProtection(boolean enabled) {
+        if (exitProtection != null) exitProtection.setEnabled(enabled);
     }
 
     public void updatePipFrame(Bitmap frame) {

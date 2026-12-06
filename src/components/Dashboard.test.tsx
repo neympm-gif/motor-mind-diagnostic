@@ -10,12 +10,14 @@ vi.mock("@/lib/pip", () => ({
 
 const guard = vi.hoisted(() => ({
   native: false, start: vi.fn(), update: vi.fn(), stop: vi.fn(), alarm: vi.fn(), pip: vi.fn(), frame: vi.fn(),
+  awake: vi.fn(), protection: vi.fn(), finish: vi.fn(),
 }));
 vi.mock("@/lib/nativeGuard", () => ({
   isNativeAndroid: () => guard.native,
   startNativeMonitor: guard.start, updateNativeMonitor: guard.update,
   stopNativeMonitor: guard.stop, playNativeAlarm: guard.alarm, enterNativePip: guard.pip,
   updateNativePipFrame: guard.frame,
+  setNativeScreenAwake: guard.awake, setNativeExitProtection: guard.protection, finishNativeApp: guard.finish,
 }));
 
 const fake = vi.hoisted(() => ({ speed: 60, throttle: 25, voltage: 14.2, disconnect: vi.fn(), beep: vi.fn() }));
@@ -34,6 +36,7 @@ beforeEach(() => {
   localStorage.clear(); fake.speed = 60; fake.throttle = 25; fake.voltage = 14.2; guard.native = false; vi.clearAllMocks();
   pip.open.mockResolvedValue({ getTracks: () => [] });
   guard.pip.mockResolvedValue(true);
+  guard.awake.mockResolvedValue(true);
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({} as CanvasRenderingContext2D);
   vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/png;base64,frame");
 });
@@ -95,6 +98,7 @@ describe("protecões do painel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Manter conectado" }));
     expect(fake.disconnect).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Desconectar leitor" }));
+    fireEvent.change(screen.getByLabelText("Senha de confirmação"), { target: { value: "1234" } });
     fireEvent.click(screen.getByRole("button", { name: "Confirmar desconexão" }));
     await screen.findByText("Desconectado com segurança");
     expect(fake.disconnect).toHaveBeenCalledTimes(1);
@@ -142,7 +146,53 @@ describe("protecões do painel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Ajustes" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Desconectar leitor" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Desconectar leitor" }));
+    fireEvent.change(screen.getByLabelText("Senha de confirmação"), { target: { value: "1234" } });
     fireEvent.click(screen.getByRole("button", { name: "Confirmar desconexão" }));
     await waitFor(() => expect(guard.stop).toHaveBeenCalledTimes(1));
+  });
+  it("mantém a tela ligada por padrão e exige 1234 para liberar a suspensão", async () => {
+    guard.native = true;
+    render(<Dashboard />);
+    await waitFor(() => expect(guard.awake).toHaveBeenCalledWith(true));
+    fireEvent.click(screen.getByRole("button", { name: "Ajustes" }));
+    expect(screen.getByRole("switch", { name: "Manter tela acesa" })).toBeChecked();
+    fireEvent.click(screen.getByRole("switch", { name: "Manter tela acesa" }));
+    fireEvent.change(screen.getByLabelText("Senha de confirmação"), { target: { value: "9999" } });
+    fireEvent.click(screen.getByRole("button", { name: "Liberar suspensão" }));
+    expect(JSON.parse(localStorage.getItem("keepScreenOn") ?? "false")).toBe(true);
+    fireEvent.change(screen.getByLabelText("Senha de confirmação"), { target: { value: "1234" } });
+    fireEvent.click(screen.getByRole("button", { name: "Liberar suspensão" }));
+    await waitFor(() => expect(JSON.parse(localStorage.getItem("keepScreenOn") ?? "true")).toBe(false));
+    expect(guard.awake).toHaveBeenCalledWith(false);
+  });
+  it("Voltar solicita senha; senha errada não encerra e 1234 encerra somente o app", async () => {
+    guard.native = true;
+    render(<Dashboard />);
+    fireEvent.click(screen.getByRole("button", { name: "Conectar OBD2" }));
+    await screen.findByText("Conectado: OBDLE");
+    act(() => window.dispatchEvent(new Event("motorExitRequested")));
+    fireEvent.change(screen.getByLabelText("Senha de confirmação"), { target: { value: "1235" } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirmar encerramento" }));
+    expect(fake.disconnect).not.toHaveBeenCalled();
+    expect(guard.finish).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText("Senha de confirmação"), { target: { value: "1234" } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirmar encerramento" }));
+    await waitFor(() => expect(guard.finish).toHaveBeenCalledTimes(1));
+    expect(fake.disconnect).toHaveBeenCalledTimes(1);
+    expect(guard.stop).toHaveBeenCalledTimes(1);
+    expect(guard.protection).toHaveBeenCalledWith(false);
+    expect(guard.awake).toHaveBeenCalledWith(false);
+    await act(async () => { await new Promise((r) => setTimeout(r, 350)); });
+    expect(screen.getByRole("button", { name: "Conectar OBD2" })).toBeEnabled();
+    expect(guard.start).toHaveBeenCalledTimes(1);
+  });
+  it("abrir e cancelar encerramento não interrompe monitoramento", async () => {
+    render(<Dashboard />);
+    fireEvent.click(screen.getByRole("button", { name: "Conectar OBD2" }));
+    await screen.findByText("Conectado: OBDLE");
+    fireEvent.click(screen.getByRole("button", { name: "Encerrar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+    expect(fake.disconnect).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Conectado" })).toBeDisabled();
   });
 });
