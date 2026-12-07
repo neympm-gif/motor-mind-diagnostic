@@ -44,7 +44,7 @@ describe("tela acesa no navegador", () => {
     expect(release).toHaveBeenCalledTimes(1);
   });
   it("falha de permissão não encerra o painel e permite nova tentativa", async () => {
-    const request = vi.fn().mockRejectedValueOnce(new Error("NotAllowedError")).mockResolvedValue({ released: false, release: vi.fn(), addEventListener: vi.fn() });
+    const request = vi.fn().mockRejectedValueOnce(new Error("NotAllowedError")).mockResolvedValue({ released: false, release: vi.fn().mockResolvedValue(undefined), addEventListener: vi.fn() });
     mockWakeLock(request);
     const hook = renderHook(() => useScreenAwake(true));
     await waitFor(() => expect(hook.result.current).toBe("unavailable"));

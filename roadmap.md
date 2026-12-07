@@ -1,6 +1,7 @@
 # Roadmap
-- [ ] Manter tela acesa com opção configurável e trava de encerramento por PIN; não confundir perda de Bluetooth com ignição desligada
-- [ ] Orientar separação da conversa de automação em nova conversa
+- [x] Manter tela acesa com opção configurável e trava de encerramento por PIN; não confundir perda de Bluetooth com ignição desligada
+- [x] Orientar separação da conversa de automação em nova conversa; transferência automática de mensagens indisponível
+- [ ] Validar tela acesa e botão Voltar protegido no Android físico: depende da nova compilação APK e teste no telefone; sem SDK Android neste ambiente
 - [x] Simulação desligada ao abrir; desconectado sem leituras ou alarmes
 - [x] Desconexão protegida, somente parado e com confirmação
 - [x] Lista restrita a leitores OBD e reconexão ao último leitor com o app aberto
