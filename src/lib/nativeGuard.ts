@@ -1,6 +1,9 @@
 import { Capacitor, registerPlugin } from "@capacitor/core";
+import { APP_VERSION, trustedApkUrl } from "./appUpdates";
 
 interface MotorGuardPlugin {
+  getAppVersion(): Promise<{ versionName: string; versionCode: number }>;
+  openApk(options: { url: string }): Promise<void>;
   setScreenAwake(options: { enabled: boolean }): Promise<void>;
   setExitProtection(options: { enabled: boolean }): Promise<void>;
   finishApp(): Promise<void>;
@@ -13,6 +16,16 @@ interface MotorGuardPlugin {
 }
 
 const MotorGuard = registerPlugin<MotorGuardPlugin>("MotorGuard");
+
+export async function getNativeAppVersion(): Promise<typeof APP_VERSION> {
+  if (!isNativeAndroid()) return APP_VERSION;
+  return MotorGuard.getAppVersion();
+}
+
+export async function openNativeApk(url: string): Promise<void> {
+  if (!trustedApkUrl(url)) throw new Error("Download não autorizado");
+  await MotorGuard.openApk({ url });
+}
 
 export function isNativeAndroid(): boolean {
   return Capacitor.isNativePlatform() && Capacitor.getPlatform() === "android";

@@ -1,4 +1,7 @@
 # Roadmap
+- [x] Verificador interno de versão e download direto do APK, sem interferir no monitoramento
+- [ ] Publicar primeiro APK de atualização direta: depende de chave de assinatura persistente nos segredos do GitHub e execução da compilação
+- [ ] Validar instalação da atualização no Android físico: depende do APK publicado e teste no telefone
 - [x] Manter tela acesa com opção configurável e trava de encerramento por PIN; não confundir perda de Bluetooth com ignição desligada
 - [x] Orientar separação da conversa de automação em nova conversa; transferência automática de mensagens indisponível
 - [ ] Validar tela acesa e botão Voltar protegido no Android físico: depende da nova compilação APK e teste no telefone; sem SDK Android neste ambiente

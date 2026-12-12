@@ -9,3 +9,5 @@
 - Keep visible-screen wake locks separate from background CPU locks, reacquire web locks on visibility return, and release on deliberate session end or unmount to avoid battery drain after use.
 - Protect in-app stop, disconnect and sleep-release actions with a local convenience PIN, intercept Android Back, and cancel reconnection on deliberate stop; OS force-stop remains outside app control.
 - Never infer ignition-off from missing OBD data, Bluetooth loss or zero RPM alone; retain monitoring until deliberate stop because start-stop and communication failures are ambiguous.
+- Check Android updates against public GitHub releases tagged android-<versionCode>, accept only repository APK URLs, and compare the installed native version; failed checks must never interrupt monitoring.
+- Publish downloadable APK releases only with a persistent private signing keystore supplied by GitHub Actions secrets; ephemeral runner debug keys cannot safely update existing installations.

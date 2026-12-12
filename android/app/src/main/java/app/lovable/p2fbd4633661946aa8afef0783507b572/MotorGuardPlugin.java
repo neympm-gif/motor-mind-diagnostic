@@ -24,6 +24,33 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 public class MotorGuardPlugin extends Plugin {
 
     @PluginMethod
+    public void getAppVersion(PluginCall call) {
+        try {
+            android.content.pm.PackageInfo info = getContext().getPackageManager().getPackageInfo(getContext().getPackageName(), 0);
+            JSObject result = new JSObject();
+            result.put("versionName", info.versionName);
+            result.put("versionCode", Build.VERSION.SDK_INT >= Build.VERSION_CODES.P ? info.getLongVersionCode() : info.versionCode);
+            call.resolve(result);
+        } catch (Exception e) { call.reject("Não foi possível ler a versão instalada"); }
+    }
+
+    @PluginMethod
+    public void openApk(PluginCall call) {
+        String url = call.getString("url", "");
+        if (url == null || !url.matches("https://github\\.com/neympm-gif/motor-mind-diagnostic/releases/download/android-[0-9]+/motor-protegido-[0-9]+\\.apk")) {
+            call.reject("Download não autorizado"); return;
+        }
+        Activity activity = getActivity();
+        if (activity == null) { call.reject("Activity unavailable"); return; }
+        activity.runOnUiThread(() -> {
+            try {
+                activity.startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)));
+                call.resolve();
+            } catch (Exception e) { call.reject("Não foi possível abrir o download"); }
+        });
+    }
+
+    @PluginMethod
     public void setScreenAwake(PluginCall call) {
         Activity activity = getActivity();
         if (activity == null) { call.reject("Activity unavailable"); return; }

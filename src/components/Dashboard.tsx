@@ -6,6 +6,7 @@ import { useScreenAwake } from "@/hooks/use-screen-awake";
 import { validSessionPin } from "@/lib/sessionProtection";
 import BigGauge from "./BigGauge";
 import SettingsPanel from "./SettingsPanel";
+import AppUpdatePanel from "./AppUpdatePanel";
 import {
   ALL_SENSORS, DEFAULT_CALIBRATION, DEFAULT_LIMITS, DEFAULT_ORDER, DEFAULT_VISIBLE, EngineCalibration,
   FUEL_SPECS, SensorKey, TempLimits, calibratedVoltage, effectiveMaf, injectionMs, isCutOff, kmPerLiter,
@@ -476,6 +477,7 @@ const Dashboard = () => {
           <span className="text-sm text-muted-foreground">{simulation && !conn ? "Simulação ativa – dados fictícios" : status}</span>
         </div>
         {pipNote && <p className="text-sm text-warning">{pipNote}</p>}
+        <AppUpdatePanel compact={!showSettings} />
         <p className="text-sm text-muted-foreground" role="status">
           {screenState === "active" ? "Tela acesa · encerramento protegido" : screenState === "unavailable" ? "Tela acesa indisponível — verifique as permissões ou atualize o APK" : sessionStopped ? "Monitoramento encerrado" : "Tela com suspensão automática · encerramento protegido"}
         </p>
