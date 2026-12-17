@@ -14,7 +14,7 @@ import {
 } from "@/lib/engine";
 import { ElmConnection, ObdDevice, ObdReading } from "@/lib/obd";
 import { beep, unlockAudio } from "@/lib/alarm";
-import { DEFAULT_SIMULATION, canDisconnect, readingsActive } from "@/lib/connectionPolicy";
+import { DEFAULT_BATTERY_ECONOMY, DEFAULT_SIMULATION, ECONOMY_IDLE_MS, canDisconnect, economyEligible, readingsActive } from "@/lib/connectionPolicy";
 import { PIP_HEIGHT, PIP_WIDTH, PipSnapshot, closePipWindow, drawPipFrame, openPipWindow, pipSupported } from "@/lib/pip";
 import { enterNativePip, finishNativeApp, isNativeAndroid, playNativeAlarm, setNativeExitProtection, startNativeMonitor, stopNativeMonitor, updateNativeMonitor, updateNativePipFrame } from "@/lib/nativeGuard";
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel } from "@/components/ui/alert-dialog";
@@ -43,8 +43,11 @@ const Dashboard = () => {
   const [sound, setSound] = useStored("sound", true);
   const [autoPip, setAutoPip] = useStored("autoPip", false);
   const [keepScreenOn, setKeepScreenOn] = useStored("keepScreenOn", true);
+  const [batteryEconomy, setBatteryEconomy] = useStored("batteryEconomy", DEFAULT_BATTERY_ECONOMY);
+  const [hadConnection, setHadConnection] = useState(false);
   const [sessionStopped, setSessionStopped] = useState(false);
-  const screenState = useScreenAwake(keepScreenOn && !sessionStopped);
+  const currentLimits = useRef(limits);
+  currentLimits.current = limits;
   const [order, setOrder] = useStored<SensorKey[]>("order", DEFAULT_ORDER);
   const [visible, setVisible] = useStored<SensorKey[]>("visibleSensors", DEFAULT_VISIBLE);
   const [columns, setColumns] = useStored<1 | 2>("columns", 1);
@@ -62,6 +65,8 @@ const Dashboard = () => {
   const [data, setData] = useState(EMPTY_DATA);
   const [lastReadingAt, setLastReadingAt] = useState(0);
   const [lastSpeedAt, setLastSpeedAt] = useState(0);
+  const [lastSafeStoppedAt, setLastSafeStoppedAt] = useState(0);
+  const [resumeUntil, setResumeUntil] = useState(0);
   const [now, setNow] = useState(Date.now());
   const retryTimer = useRef<ReturnType<typeof setTimeout>>();
   const connectionBusy = useRef(false);
@@ -81,8 +86,19 @@ const Dashboard = () => {
   const pipOpening = useRef(false);
 
   const active = readingsActive(Boolean(conn), lastReadingAt, simulation, now);
+  const economyResting = economyEligible(batteryEconomy, Boolean(conn), simulation,
+    lastSafeStoppedAt, lastReadingAt, resumeUntil, now);
+  const economyWaiting = batteryEconomy && !hadConnection && !conn && !connecting && !simulation;
+  const screenState = useScreenAwake(keepScreenOn && !sessionStopped && !economyResting && !economyWaiting);
   const parked = canDisconnect(data.speed, lastSpeedAt, now);
   const vehicleKey = conn?.vin ?? conn?.device?.id ?? "";
+
+  useEffect(() => {
+    if (!economyResting) return;
+    const resume = () => setResumeUntil(Date.now() + ECONOMY_IDLE_MS);
+    window.addEventListener("pointerdown", resume);
+    return () => window.removeEventListener("pointerdown", resume);
+  }, [economyResting]);
 
   const requestProtectedAction = (action: "disconnect" | "stop" | "screen") => {
     setPin("");
@@ -149,7 +165,14 @@ const Dashboard = () => {
           const r = await conn.read();
           if (!alive) break;
           setData((d) => ({ ...d, ...r }));
-          if (r.temp !== undefined) setLastReadingAt(Date.now());
+          if (r.temp !== undefined) {
+            const at = Date.now();
+            setLastReadingAt(at);
+            setLastSafeStoppedAt(r.speed === 0 && r.temp < currentLimits.current.warnFrom && r.temp < currentLimits.current.alarmFrom ? at : 0);
+          } else if (r.speed !== undefined || r.rpm !== undefined) {
+            // Any continuing telemetry means this is not an idle reader.
+            setLastSafeStoppedAt(0);
+          }
           if (r.speed !== undefined) setLastSpeedAt(Date.now());
         } catch { /* aguarda próxima leitura */ }
         await new Promise((resolve) => setTimeout(resolve, 250));
@@ -203,6 +226,8 @@ const Dashboard = () => {
     setSimulation(false);
     setLastReadingAt(0);
     setLastSpeedAt(0);
+    setLastSafeStoppedAt(0);
+    setResumeUntil(0);
     const attempt = generation.current;
     setStatus(known ? "Reconectando ao último leitor..." : "Conectando...");
     const c = new ElmConnection();
@@ -226,6 +251,7 @@ const Dashboard = () => {
       await c.connect(known);
       if (!mounted.current || attempt !== generation.current) { await c.disconnect(); return; }
       activeConnection.current = c;
+      setHadConnection(true);
       setData(EMPTY_DATA);
       setConn(c);
       setStatus("Conectado: " + (c.device?.name ?? "ELM327"));
@@ -479,7 +505,7 @@ const Dashboard = () => {
         {pipNote && <p className="text-sm text-warning">{pipNote}</p>}
         <AppUpdatePanel compact={!showSettings} />
         <p className="text-sm text-muted-foreground" role="status">
-          {screenState === "active" ? "Tela acesa · encerramento protegido" : screenState === "unavailable" ? "Tela acesa indisponível — verifique as permissões ou atualize o APK" : sessionStopped ? "Monitoramento encerrado" : "Tela com suspensão automática · encerramento protegido"}
+          {sessionStopped ? "Monitoramento encerrado" : economyResting ? "Economia em repouso · sem leituras atuais · conexão mantida. Toque para manter a tela acesa." : economyWaiting ? "Economia ativa · aguardando conexão · tela pode apagar" : screenState === "active" ? "Tela acesa · encerramento protegido" : screenState === "unavailable" ? "Tela acesa indisponível — verifique as permissões ou atualize o APK" : "Tela com suspensão automática · encerramento protegido"}
         </p>
         <div className="fixed -left-[9999px] top-0 h-px w-px overflow-hidden opacity-0 pointer-events-none" aria-hidden="true">
           <canvas ref={pipCanvas} width={PIP_WIDTH} height={PIP_HEIGHT} />
@@ -515,6 +541,7 @@ const Dashboard = () => {
             connected={Boolean(conn)} connecting={connecting} parked={parked} simulation={simulation}
             autoPip={autoPip} onAutoPipChange={setAutoPip}
             keepScreenOn={keepScreenOn} onKeepScreenOnChange={(enabled) => { if (enabled) setKeepScreenOn(true); else requestProtectedAction("screen"); }}
+            batteryEconomy={batteryEconomy} onBatteryEconomyChange={setBatteryEconomy}
             onSimulationChange={(enabled) => { setSimulation(enabled); if (enabled) setSessionStopped(false); injSmooth.current = 0; }}
             vehicleName={vehicleNames[vehicleKey] ?? ""} onVehicleNameChange={(name) => setVehicleNames({ ...vehicleNames, [vehicleKey]: name })}
             onRequestDisconnect={() => requestProtectedAction("disconnect")} fontSize={fontSize} onFontSizeChange={setFontSize}

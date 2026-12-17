@@ -20,7 +20,7 @@ vi.mock("@/lib/nativeGuard", () => ({
   setNativeScreenAwake: guard.awake, setNativeExitProtection: guard.protection, finishNativeApp: guard.finish,
 }));
 
-const fake = vi.hoisted(() => ({ speed: 60, throttle: 25, voltage: 14.2, disconnect: vi.fn(), beep: vi.fn() }));
+const fake = vi.hoisted(() => ({ speed: 60, temp: 90, noData: false, throttle: 25, voltage: 14.2, disconnect: vi.fn(), beep: vi.fn() }));
 vi.mock("@/lib/alarm", () => ({ beep: fake.beep, unlockAudio: vi.fn() }));
 vi.mock("@/lib/obd", () => ({ ElmConnection: class {
   static supported() { return true; }
@@ -28,19 +28,19 @@ vi.mock("@/lib/obd", () => ({ ElmConnection: class {
   device = { id: "reader", name: "OBDLE" };
   vin = "VF1BBBBBB12345678";
   async connect() {}
-  async read() { return { rpm: 2000, speed: fake.speed, temp: 90, map: 48, iat: 35, timing: 18.5, load: 42, throttle: fake.throttle, voltage: fake.voltage, closedLoop: true }; }
+  async read() { return fake.noData ? {} : { rpm: 2000, speed: fake.speed, temp: fake.temp, map: 48, iat: 35, timing: 18.5, load: 42, throttle: fake.throttle, voltage: fake.voltage, closedLoop: true }; }
   disconnect = fake.disconnect;
 } }));
 
 beforeEach(() => {
-  localStorage.clear(); fake.speed = 60; fake.throttle = 25; fake.voltage = 14.2; guard.native = false; vi.clearAllMocks();
+  localStorage.clear(); fake.speed = 60; fake.temp = 90; fake.noData = false; fake.throttle = 25; fake.voltage = 14.2; guard.native = false; vi.clearAllMocks();
   pip.open.mockResolvedValue({ getTracks: () => [] });
   guard.pip.mockResolvedValue(true);
   guard.awake.mockResolvedValue(true);
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({} as CanvasRenderingContext2D);
   vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/png;base64,frame");
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe("protecões do painel", () => {
   it("não abre PiP ao conectar com a chavinha desligada por padrão", async () => {
@@ -153,6 +153,8 @@ describe("protecões do painel", () => {
   it("mantém a tela ligada por padrão e exige 1234 para liberar a suspensão", async () => {
     guard.native = true;
     render(<Dashboard />);
+    fireEvent.click(screen.getByRole("button", { name: "Conectar OBD2" }));
+    await screen.findByText("Conectado: OBDLE");
     await waitFor(() => expect(guard.awake).toHaveBeenCalledWith(true));
     fireEvent.click(screen.getByRole("button", { name: "Ajustes" }));
     expect(screen.getByRole("switch", { name: "Manter tela acesa" })).toBeChecked();
@@ -164,6 +166,55 @@ describe("protecões do painel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Liberar suspensão" }));
     await waitFor(() => expect(JSON.parse(localStorage.getItem("keepScreenOn") ?? "true")).toBe(false));
     expect(guard.awake).toHaveBeenCalledWith(false);
+  });
+  it("economia vem ligada e a escolha de desligar permanece ao reabrir", () => {
+    const view = render(<Dashboard />);
+    fireEvent.click(screen.getByRole("button", { name: "Ajustes" }));
+    expect(screen.getByRole("switch", { name: "Economia de bateria automática" })).toBeChecked();
+    fireEvent.click(screen.getByRole("switch", { name: "Economia de bateria automática" }));
+    view.unmount();
+    render(<Dashboard />);
+    fireEvent.click(screen.getByRole("button", { name: "Ajustes" }));
+    expect(screen.getByRole("switch", { name: "Economia de bateria automática" })).not.toBeChecked();
+  });
+  it("repouso libera só a tela, toque retoma e nova leitura quente ainda dispara alarme", async () => {
+    vi.useFakeTimers();
+    guard.native = true;
+    fake.speed = 0;
+    render(<Dashboard />);
+    fireEvent.click(screen.getByRole("button", { name: "Conectar OBD2" }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    fake.noData = true;
+    await act(async () => { await vi.advanceTimersByTimeAsync(181000); });
+    expect(screen.getByText(/Economia em repouso/)).toBeInTheDocument();
+    expect(guard.awake).toHaveBeenLastCalledWith(false);
+    expect(fake.disconnect).not.toHaveBeenCalled();
+    expect(guard.stop).not.toHaveBeenCalled();
+    fireEvent.pointerDown(window);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(guard.awake).toHaveBeenLastCalledWith(true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(181000); });
+    expect(screen.getByText(/Economia em repouso/)).toBeInTheDocument();
+    fake.noData = false;
+    fake.temp = 120;
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(screen.queryByText(/Economia em repouso/)).not.toBeInTheDocument();
+    expect(guard.awake).toHaveBeenLastCalledWith(true);
+    expect(guard.alarm).toHaveBeenCalledWith("critical");
+  });
+  it.each([{ speed: 50, temp: 90 }, { speed: 0, temp: 120 }])("não libera tela após dados ausentes quando última leitura era $speed km/h e $temp°C", async ({ speed, temp }) => {
+    vi.useFakeTimers();
+    guard.native = true;
+    fake.speed = speed;
+    fake.temp = temp;
+    render(<Dashboard />);
+    fireEvent.click(screen.getByRole("button", { name: "Conectar OBD2" }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    fake.noData = true;
+    await act(async () => { await vi.advanceTimersByTimeAsync(181000); });
+    expect(screen.queryByText(/Economia em repouso/)).not.toBeInTheDocument();
+    expect(guard.awake).toHaveBeenLastCalledWith(true);
+    expect(fake.disconnect).not.toHaveBeenCalled();
   });
   it("Voltar solicita senha; senha errada não encerra e 1234 encerra somente o app", async () => {
     guard.native = true;

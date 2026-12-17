@@ -1,4 +1,6 @@
 # Roadmap
+- [ ] Economia ativada por padrão, opção nos Ajustes e liberação segura da tela sem interromper vigilância
+- [ ] Validar economia e retorno às leituras com tela apagada no Android físico: depende de novo APK e teste no carro
 - [x] Verificador interno de versão e download direto do APK, sem interferir no monitoramento
 - [ ] Publicar primeiro APK de atualização direta: depende de chave de assinatura persistente nos segredos do GitHub e execução da compilação
 - [ ] Validar instalação da atualização no Android físico: depende do APK publicado e teste no telefone

@@ -5,6 +5,8 @@ import { Input } from "@/components/ui/input";
 import { DEFAULT_CALIBRATION, DEFAULT_LIMITS, EngineCalibration, FONT_MAX, FONT_MIN, FONT_PRESETS, FUEL_SPECS, FuelType, TempLimits } from "@/lib/engine";
 
 interface Props {
+  batteryEconomy: boolean;
+  onBatteryEconomyChange: (enabled: boolean) => void;
   keepScreenOn: boolean;
   onKeepScreenOnChange: (enabled: boolean) => void;
   connected: boolean;
@@ -35,7 +37,7 @@ const SettingsPanel = ({
   connected, connecting, parked, simulation, onSimulationChange, vehicleName, onVehicleNameChange, onRequestDisconnect,
   fontSize, onFontSizeChange, mode, onModeChange, limits, onLimitsChange, calibration, onCalibrationChange,
   speedAlert, onSpeedAlertToggle, speedLimit, onSpeedLimitChange, autoPip, onAutoPipChange,
-  keepScreenOn, onKeepScreenOnChange,
+  keepScreenOn, onKeepScreenOnChange, batteryEconomy, onBatteryEconomyChange,
 }: Props) => {
   const setLimit = (k: keyof TempLimits, d: number) => onLimitsChange({ ...limits, [k]: limits[k] + d });
   const pct = Math.round((calibration.consumptionFactor - 1) * 100);
@@ -51,6 +53,14 @@ const SettingsPanel = ({
 
   return (
     <div className="rounded-2xl border border-border bg-card p-4 space-y-5">
+      <div className="space-y-2">
+        <div className="flex items-center justify-between gap-3">
+          <label htmlFor="battery-economy" className="font-semibold">Economia de bateria automática</label>
+          <Switch id="battery-economy" checked={batteryEconomy} onCheckedChange={onBatteryEconomyChange} />
+        </div>
+        <p className="text-sm text-muted-foreground">Ligada por padrão. Permite apagar a tela sem leitor ou após 3 minutos sem dados, se a última leitura completa mostrou velocidade zero e temperatura abaixo dos avisos. Não identifica a chave desligada: mantém conexão, tentativas de leitura e vigilância. Novas leituras retomam a tela acesa enquanto o app está visível.</p>
+        <p className="text-sm text-muted-foreground">Não desliga o leitor OBD2 nem garante economia da bateria do carro. Com a tela apagada, o retorno e os alertas precisam ser testados no seu Android.</p>
+      </div>
       <div className="flex items-center justify-between gap-3">
         <label htmlFor="keep-screen-on" className="font-semibold">Manter tela acesa</label>
         <Switch id="keep-screen-on" checked={keepScreenOn} onCheckedChange={onKeepScreenOnChange} />
