@@ -27,7 +27,7 @@ npm run dev
 
 ## Atualizações Android
 
-O APK 1.3 consulta a versão pública mais recente ao abrir. Em **Ajustes → Verificar atualização** também há consulta manual. Sem internet ou publicação válida, mostra a indisponibilidade e mantém o monitoramento; nunca instala automaticamente.
+O APK consulta a versão pública mais recente ao abrir. Em **Ajustes → Verificar atualização** também há consulta manual. Sem internet ou publicação válida, mostra a indisponibilidade e mantém o monitoramento; nunca instala automaticamente.
 
 A primeira instalação do verificador exige baixar um novo APK pelo GitHub Actions. Depois, releases `android-<versionCode>` com arquivo `motor-protegido-<versionCode>.apk` oferecem download direto dentro do app. O Android confirma a instalação, que deve ser feita estacionado.
 
@@ -38,3 +38,9 @@ APKs antigos gerados em runners sem uma chave persistente podem ter assinaturas 
 Ao mudar de versão, atualize `versionCode`/`versionName` no Android e `APP_VERSION` na edição web; a compilação verifica a correspondência. Releases são imutáveis: uma correção precisa de um novo versionCode.
 
 Para compilar localmente, atualize o projeto pelo repositório, instale as dependências, gere a edição web e execute `npx cap sync android` antes da compilação Android.
+
+## Economia de bateria (APK 1.4)
+
+Ativada por padrão e desativável nos Ajustes. Sem leitor antes da primeira conexão, permite a suspensão da tela. Com conexão, após três minutos sem dados de temperatura, libera somente a trava de tela se a última observação completa trouxe velocidade zero e temperatura abaixo dos limites de aviso e alarme. Telemetria parcial contínua, última leitura quente ou em movimento impedem esse repouso. Falta de dados não identifica ignição desligada.
+
+Mantém as tentativas de leitura no mesmo ritmo, a reconexão e o serviço de vigilância; não desliga o leitor nem promete economia na bateria do carro. Novas leituras retiram do repouso, e um toque suspende o repouso por três minutos. Reaquisição da tela depende de o app estar visível; não liga uma tela bloqueada pelo Android. Validar consumo, recuperação e alarmes com tela apagada no aparelho físico antes de confiar nessa função.

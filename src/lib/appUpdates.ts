@@ -1,4 +1,4 @@
-export const APP_VERSION = { versionName: "1.3", versionCode: 4 };
+export const APP_VERSION = { versionName: "1.4", versionCode: 5 };
 export const RELEASES_PAGE = "https://github.com/neympm-gif/motor-mind-diagnostic/releases";
 export const RELEASE_API = "https://api.github.com/repos/neympm-gif/motor-mind-diagnostic/releases/latest";
 
