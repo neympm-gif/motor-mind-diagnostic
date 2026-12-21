@@ -7,8 +7,13 @@ import {
 describe("faixas de temperatura", () => {
   it("azul abaixo de 75°C", () => expect(tempZone(70, DEFAULT_LIMITS)).toBe("cold"));
   it("normal em 90°C", () => expect(tempZone(90, DEFAULT_LIMITS)).toBe("normal"));
-  it("amarelo a partir de 96°C", () => expect(tempZone(96, DEFAULT_LIMITS)).toBe("warn"));
-  it("alarme a partir de 102°C", () => expect(tempZone(102, DEFAULT_LIMITS)).toBe("critical"));
+  it("ainda normal em 97°C", () => expect(tempZone(97, DEFAULT_LIMITS)).toBe("normal"));
+  it("amarelo em 98°C", () => expect(tempZone(98, DEFAULT_LIMITS)).toBe("warn"));
+  it("amarelo em 99°C, antes do vermelho", () => expect(tempZone(99, DEFAULT_LIMITS)).toBe("warn"));
+  it("alarme vermelho a partir de 100°C", () => expect(tempZone(100, DEFAULT_LIMITS)).toBe("critical"));
+  it("volta ao normal quando cai abaixo do amarelo", () => {
+    expect([98, 99, 97].map(t => tempZone(t, DEFAULT_LIMITS))).toEqual(["warn", "warn", "normal"]);
+  });
   it("limite ajustável: carro que trabalha a 105°C não alarma em 103", () =>
     expect(tempZone(103, { coldUntil: 75, warnFrom: 103, alarmFrom: 108 })).toBe("warn"));
 });

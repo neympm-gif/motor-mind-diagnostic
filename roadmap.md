@@ -1,4 +1,5 @@
 # Roadmap
+- [x] Faixa amarela de atenção com padrão 98°C e vermelho em 100°C, mantendo limites ajustáveis e escolhas já salvas
 - [x] Economia ativada por padrão, opção nos Ajustes e liberação segura da tela sem interromper vigilância; 84 testes passaram e Ajustes verificados no navegador
 - [ ] Validar economia e retorno às leituras com tela apagada no Android físico: depende de novo APK e teste no carro
 - [x] Verificador interno de versão e download direto do APK, sem interferir no monitoramento

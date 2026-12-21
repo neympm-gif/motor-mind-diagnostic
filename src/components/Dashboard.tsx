@@ -22,7 +22,7 @@ import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, A
 const ZONE_COLOR = {
   cold: "hsl(var(--cold))", normal: "hsl(var(--success))", warn: "hsl(var(--warning))", critical: "hsl(var(--destructive))",
 };
-const ZONE_TEXT = { cold: "MOTOR FRIO", normal: "TEMPERATURA IDEAL", warn: "ATENÇÃO – VENTOINHA", critical: "SUPERAQUECIMENTO!" };
+const ZONE_TEXT = { cold: "MOTOR FRIO", normal: "TEMPERATURA IDEAL", warn: "ATENÇÃO – OBSERVE SE A TEMPERATURA BAIXA", critical: "SUPERAQUECIMENTO!" };
 const EMPTY_DATA: Required<Pick<ObdReading, "rpm" | "speed" | "temp" | "maf" | "closedLoop" | "decelCut">> &
   Pick<ObdReading, "map" | "iat" | "timing" | "load" | "throttle" | "voltage"> = {
   rpm: 0, speed: 0, temp: 0, maf: 0, closedLoop: false, decelCut: false,

@@ -15,7 +15,7 @@ export interface EngineCalibration {
   voltageOffset?: number; // compensação de voltagem do leitor (-3.0 a +3.0 V)
 }
 
-export const DEFAULT_LIMITS: TempLimits = { coldUntil: 75, warnFrom: 96, alarmFrom: 102 };
+export const DEFAULT_LIMITS: TempLimits = { coldUntil: 75, warnFrom: 98, alarmFrom: 100 };
 export const DEFAULT_CALIBRATION: EngineCalibration = { cylinders: 3, fuel: "gasolina", consumptionFactor: 1, voltageOffset: 0 };
 export const FUEL_SPECS: Record<FuelType, { label: string; afr: number; density: number }> = {
   gasolina: { label: "Gasolina (E27)", afr: 13.2, density: 755 },

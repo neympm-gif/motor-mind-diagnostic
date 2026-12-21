@@ -131,7 +131,8 @@ const SettingsPanel = ({
         <Button variant={mode === "digital" ? "default" : "outline"} onClick={() => onModeChange("digital")}>Só números</Button>
       </div>
 
-      {([["coldUntil", "Azul (frio) até"], ["warnFrom", "Amarelo a partir de"], ["alarmFrom", "Alarme sonoro a partir de"]] as const).map(([k, l]) => (
+      <p className="text-sm text-muted-foreground">Amarelo: atenção, ainda abaixo do alarme; observe se a temperatura baixa. Vermelho: atingiu o limite de alarme configurado. Ajuste conforme o veículo; 98°C e 100°C são valores iniciais, não limites universais. Escolhas já salvas são mantidas.</p>
+      {([["coldUntil", "Azul (frio) até"], ["warnFrom", "Amarelo (atenção) a partir de"], ["alarmFrom", "Vermelho e alarme sonoro a partir de"]] as const).map(([k, l]) => (
         <div key={k} className="flex items-center justify-between gap-2">
           <span>{l}</span>
           <div className="flex items-center gap-2">
