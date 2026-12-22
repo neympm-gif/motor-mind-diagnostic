@@ -10,10 +10,11 @@ vi.mock("@/lib/pip", () => ({
 
 const guard = vi.hoisted(() => ({
   native: false, start: vi.fn(), update: vi.fn(), stop: vi.fn(), alarm: vi.fn(), pip: vi.fn(), frame: vi.fn(),
-  awake: vi.fn(), protection: vi.fn(), finish: vi.fn(),
+  awake: vi.fn(), protection: vi.fn(), finish: vi.fn(), available: vi.fn(), authenticate: vi.fn(), cancel: vi.fn(),
 }));
 vi.mock("@/lib/nativeGuard", () => ({
   isNativeAndroid: () => guard.native,
+  nativeBiometricAvailable: guard.available, authenticateNativeBiometric: guard.authenticate, cancelNativeBiometric: guard.cancel,
   startNativeMonitor: guard.start, updateNativeMonitor: guard.update,
   stopNativeMonitor: guard.stop, playNativeAlarm: guard.alarm, enterNativePip: guard.pip,
   updateNativePipFrame: guard.frame,
@@ -36,6 +37,8 @@ beforeEach(() => {
   localStorage.clear(); fake.speed = 60; fake.temp = 90; fake.noData = false; fake.throttle = 25; fake.voltage = 14.2; guard.native = false; vi.clearAllMocks();
   pip.open.mockResolvedValue({ getTracks: () => [] });
   guard.pip.mockResolvedValue(true);
+  guard.available.mockResolvedValue(false);
+  guard.authenticate.mockResolvedValue(false);
   guard.awake.mockResolvedValue(true);
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({} as CanvasRenderingContext2D);
   vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/png;base64,frame");
@@ -245,5 +248,98 @@ describe("protecões do painel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
     expect(fake.disconnect).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Conectado" })).toBeDisabled();
+  });
+});
+
+describe("biometria opcional", () => {
+  it("permite ativar e salva a escolha somente quando disponível", async () => {
+    guard.available.mockResolvedValue(true);
+    render(<Dashboard />);
+    fireEvent.click(screen.getByRole("button", { name: "Ajustes" }));
+    const toggle = screen.getByRole("switch", { name: "Usar biometria para confirmar ações" });
+    await waitFor(() => expect(toggle).toBeEnabled());
+    expect(toggle).not.toBeChecked();
+    fireEvent.click(toggle);
+    expect(localStorage.getItem("biometrics")).toBe("true");
+  });
+  it("biometria indisponível não impede confirmar pelo PIN", async () => {
+    localStorage.setItem("biometrics", "true");
+    render(<Dashboard />);
+    fireEvent.click(screen.getByRole("button", { name: "Encerrar" }));
+    fireEvent.change(screen.getByLabelText("Senha de confirmação"), { target: { value: "1234" } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirmar encerramento" }));
+    await screen.findByText("Monitoramento encerrado por você");
+    expect(guard.authenticate).not.toHaveBeenCalled();
+  });
+  it.each(["stop", "screen", "disconnect"])("sucesso biométrico autoriza %s sem PIN", async (action) => {
+    localStorage.setItem("biometrics", "true");
+    guard.available.mockResolvedValue(true);
+    guard.authenticate.mockResolvedValue(true);
+    fake.speed = 0;
+    render(<Dashboard />);
+    fireEvent.click(screen.getByRole("button", { name: "Conectar OBD2" }));
+    await screen.findByText("Conectado: OBDLE");
+    fireEvent.click(screen.getByRole("button", { name: "Ajustes" }));
+    await waitFor(() => expect(screen.getByRole("switch", { name: "Usar biometria para confirmar ações" })).toBeEnabled());
+    if (action === "stop") fireEvent.click(screen.getByRole("button", { name: "Encerrar" }));
+    if (action === "screen") fireEvent.click(screen.getByRole("switch", { name: "Manter tela acesa" }));
+    if (action === "disconnect") {
+      await waitFor(() => expect(screen.getByRole("button", { name: "Desconectar leitor" })).toBeEnabled());
+      fireEvent.click(screen.getByRole("button", { name: "Desconectar leitor" }));
+    }
+    await waitFor(() => expect(screen.queryByLabelText("Senha de confirmação")).not.toBeInTheDocument());
+    expect(guard.authenticate).toHaveBeenCalledTimes(1);
+    if (action === "screen") {
+      expect(localStorage.getItem("keepScreenOn")).toBe("false");
+      expect(fake.disconnect).not.toHaveBeenCalled();
+    } else expect(fake.disconnect).toHaveBeenCalledTimes(1);
+  });
+  it("falha não encerra e mantém PIN alternativo", async () => {
+    localStorage.setItem("biometrics", "true");
+    guard.available.mockResolvedValue(true);
+    render(<Dashboard />);
+    fireEvent.click(screen.getByRole("button", { name: "Ajustes" }));
+    await waitFor(() => expect(screen.getByRole("switch", { name: "Usar biometria para confirmar ações" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Encerrar" }));
+    await screen.findByText("Biometria não confirmada. Tente novamente ou digite o PIN.");
+    expect(guard.finish).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText("Senha de confirmação"), { target: { value: "1234" } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirmar encerramento" }));
+    await screen.findByText("Monitoramento encerrado por você");
+  });
+  it("biometria não desconecta se o carro se mover enquanto confirma", async () => {
+    localStorage.setItem("biometrics", "true");
+    guard.available.mockResolvedValue(true);
+    let resolve: (approved: boolean) => void;
+    guard.authenticate.mockImplementation(() => new Promise<boolean>((done) => { resolve = done; }));
+    fake.speed = 0;
+    render(<Dashboard />);
+    fireEvent.click(screen.getByRole("button", { name: "Conectar OBD2" }));
+    await screen.findByText("Conectado: OBDLE");
+    fireEvent.click(screen.getByRole("button", { name: "Ajustes" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Desconectar leitor" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Desconectar leitor" }));
+    await screen.findByRole("button", { name: "Aguardando biometria..." });
+    fake.speed = 50;
+    await waitFor(() => expect(screen.getByRole("button", { name: "Desconectar leitor" })).toBeDisabled());
+    await act(async () => resolve(true));
+    expect(fake.disconnect).not.toHaveBeenCalled();
+    expect(screen.getByText("Aguarde uma leitura recente de velocidade zero.")).toBeInTheDocument();
+  });
+  it("cancelar ignora sucesso atrasado e mantém monitoramento", async () => {
+    localStorage.setItem("biometrics", "true");
+    guard.available.mockResolvedValue(true);
+    let resolve: (approved: boolean) => void;
+    guard.authenticate.mockImplementation(() => new Promise<boolean>((done) => { resolve = done; }));
+    render(<Dashboard />);
+    fireEvent.click(screen.getByRole("button", { name: "Ajustes" }));
+    await waitFor(() => expect(screen.getByRole("switch", { name: "Usar biometria para confirmar ações" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Encerrar" }));
+    await screen.findByRole("button", { name: "Aguardando biometria..." });
+    fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+    await act(async () => resolve(true));
+    expect(guard.finish).not.toHaveBeenCalled();
+    expect(screen.queryByText("Monitoramento encerrado por você")).not.toBeInTheDocument();
+    expect(guard.cancel).toHaveBeenCalled();
   });
 });

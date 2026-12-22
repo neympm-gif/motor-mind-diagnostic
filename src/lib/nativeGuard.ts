@@ -2,6 +2,9 @@ import { Capacitor, registerPlugin } from "@capacitor/core";
 import { APP_VERSION, trustedApkUrl } from "./appUpdates";
 
 interface MotorGuardPlugin {
+  biometricAvailable(): Promise<{ available: boolean }>;
+  authenticateBiometric(): Promise<{ authenticated: boolean }>;
+  cancelBiometric(): Promise<void>;
   getAppVersion(): Promise<{ versionName: string; versionCode: number }>;
   openApk(options: { url: string }): Promise<void>;
   setScreenAwake(options: { enabled: boolean }): Promise<void>;
@@ -74,4 +77,18 @@ export async function updateNativePipFrame(frame: string): Promise<void> {
 export async function enterNativePip(frame: string, placeholder: string): Promise<boolean> {
   if (!isNativeAndroid()) return false;
   try { return (await MotorGuard.enterPip({ frame, placeholder })).entered; } catch { return false; }
+}
+export async function nativeBiometricAvailable(): Promise<boolean> {
+  if (!isNativeAndroid()) return false;
+  try { return (await MotorGuard.biometricAvailable()).available === true; } catch { return false; }
+}
+
+export async function authenticateNativeBiometric(): Promise<boolean> {
+  if (!isNativeAndroid()) return false;
+  try { return (await MotorGuard.authenticateBiometric()).authenticated === true; } catch { return false; }
+}
+
+export async function cancelNativeBiometric(): Promise<void> {
+  if (!isNativeAndroid()) return;
+  try { await MotorGuard.cancelBiometric(); } catch { /* PIN remains available on older APKs */ }
 }

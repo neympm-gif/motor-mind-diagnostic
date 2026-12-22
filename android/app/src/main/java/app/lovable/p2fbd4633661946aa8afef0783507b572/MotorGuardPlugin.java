@@ -13,6 +13,9 @@ import android.util.Base64;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import androidx.core.app.ActivityCompat;
+import androidx.biometric.BiometricManager;
+import androidx.biometric.BiometricPrompt;
+import androidx.fragment.app.FragmentActivity;
 import androidx.core.content.ContextCompat;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -22,6 +25,68 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 
 @CapacitorPlugin(name = "MotorGuard")
 public class MotorGuardPlugin extends Plugin {
+    private BiometricPrompt biometricPrompt;
+
+    @PluginMethod
+    public void biometricAvailable(PluginCall call) {
+        JSObject result = new JSObject();
+        result.put("available", BiometricManager.from(getContext()).canAuthenticate(
+            BiometricManager.Authenticators.BIOMETRIC_STRONG) == BiometricManager.BIOMETRIC_SUCCESS);
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void authenticateBiometric(PluginCall call) {
+        Activity activity = getActivity();
+        if (!(activity instanceof FragmentActivity)) { call.reject("Biometria indisponível"); return; }
+        activity.runOnUiThread(() -> {
+            if (biometricPrompt != null) { call.reject("Confirmação já em andamento"); return; }
+            if (BiometricManager.from(getContext()).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                != BiometricManager.BIOMETRIC_SUCCESS) { call.reject("Use o PIN"); return; }
+            try {
+                biometricPrompt = new BiometricPrompt((FragmentActivity) activity,
+                    ContextCompat.getMainExecutor(getContext()), new BiometricPrompt.AuthenticationCallback() {
+                        @Override
+                        public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
+                            biometricPrompt = null;
+                            JSObject response = new JSObject();
+                            response.put("authenticated", true);
+                            call.resolve(response);
+                        }
+                        @Override
+                        public void onAuthenticationError(int code, CharSequence message) {
+                            biometricPrompt = null;
+                            JSObject response = new JSObject();
+                            response.put("authenticated", false);
+                            call.resolve(response);
+                        }
+                    });
+                biometricPrompt.authenticate(new BiometricPrompt.PromptInfo.Builder()
+                    .setTitle("Confirmar no Motor Protegido")
+                    .setSubtitle("Autorize somente com o veículo estacionado")
+                    .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                    .setNegativeButtonText("Digitar PIN")
+                    .build());
+            } catch (Exception e) { biometricPrompt = null; call.reject("Use o PIN"); }
+        });
+    }
+
+    @PluginMethod
+    public void cancelBiometric(PluginCall call) {
+        Activity activity = getActivity();
+        if (activity == null) { call.resolve(); return; }
+        activity.runOnUiThread(() -> {
+            if (biometricPrompt != null) biometricPrompt.cancelAuthentication();
+            call.resolve();
+        });
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        if (biometricPrompt != null) biometricPrompt.cancelAuthentication();
+        super.handleOnDestroy();
+    }
+
 
     @PluginMethod
     public void getAppVersion(PluginCall call) {

@@ -5,6 +5,9 @@ import { Input } from "@/components/ui/input";
 import { DEFAULT_CALIBRATION, DEFAULT_LIMITS, EngineCalibration, FONT_MAX, FONT_MIN, FONT_PRESETS, FUEL_SPECS, FuelType, TempLimits } from "@/lib/engine";
 
 interface Props {
+  biometrics: boolean;
+  biometricAvailable: boolean;
+  onBiometricsChange: (enabled: boolean) => void;
   batteryEconomy: boolean;
   onBatteryEconomyChange: (enabled: boolean) => void;
   keepScreenOn: boolean;
@@ -38,6 +41,7 @@ const SettingsPanel = ({
   fontSize, onFontSizeChange, mode, onModeChange, limits, onLimitsChange, calibration, onCalibrationChange,
   speedAlert, onSpeedAlertToggle, speedLimit, onSpeedLimitChange, autoPip, onAutoPipChange,
   keepScreenOn, onKeepScreenOnChange, batteryEconomy, onBatteryEconomyChange,
+  biometrics, biometricAvailable, onBiometricsChange,
 }: Props) => {
   const setLimit = (k: keyof TempLimits, d: number) => onLimitsChange({ ...limits, [k]: limits[k] + d });
   const pct = Math.round((calibration.consumptionFactor - 1) * 100);
@@ -53,6 +57,14 @@ const SettingsPanel = ({
 
   return (
     <div className="rounded-2xl border border-border bg-card p-4 space-y-5">
+      <div className="space-y-2">
+        <div className="flex items-center justify-between gap-3">
+          <label htmlFor="biometrics" className="font-semibold">Usar biometria para confirmar ações</label>
+          <Switch id="biometrics" checked={biometrics} disabled={!biometricAvailable} onCheckedChange={onBiometricsChange} />
+        </div>
+        <p className="text-sm text-muted-foreground">Digital ou rosto compatível para desconectar, encerrar e liberar a tela. O PIN continua disponível.</p>
+        {!biometricAvailable && <p className="text-sm text-muted-foreground">Disponível no APK atualizado, em Android com biometria de segurança cadastrada e compatível. Neste aparelho ou versão, use o PIN.</p>}
+      </div>
       <div className="space-y-2">
         <div className="flex items-center justify-between gap-3">
           <label htmlFor="battery-economy" className="font-semibold">Economia de bateria automática</label>

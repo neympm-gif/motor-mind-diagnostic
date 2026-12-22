@@ -16,7 +16,7 @@ import { ElmConnection, ObdDevice, ObdReading } from "@/lib/obd";
 import { beep, unlockAudio } from "@/lib/alarm";
 import { DEFAULT_BATTERY_ECONOMY, DEFAULT_SIMULATION, ECONOMY_IDLE_MS, canDisconnect, economyEligible, readingsActive } from "@/lib/connectionPolicy";
 import { PIP_HEIGHT, PIP_WIDTH, PipSnapshot, closePipWindow, drawPipFrame, openPipWindow, pipSupported } from "@/lib/pip";
-import { enterNativePip, finishNativeApp, isNativeAndroid, playNativeAlarm, setNativeExitProtection, startNativeMonitor, stopNativeMonitor, updateNativeMonitor, updateNativePipFrame } from "@/lib/nativeGuard";
+import { authenticateNativeBiometric, cancelNativeBiometric, nativeBiometricAvailable, enterNativePip, finishNativeApp, isNativeAndroid, playNativeAlarm, setNativeExitProtection, startNativeMonitor, stopNativeMonitor, updateNativeMonitor, updateNativePipFrame } from "@/lib/nativeGuard";
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel } from "@/components/ui/alert-dialog";
 
 const ZONE_COLOR = {
@@ -60,6 +60,17 @@ const Dashboard = () => {
   const [pin, setPin] = useState("");
   const [pinError, setPinError] = useState("");
   const [ending, setEnding] = useState(false);
+  const [biometrics, setBiometrics] = useStored("biometrics", false);
+  const [biometricAvailable, setBiometricAvailable] = useState(false);
+  const [authenticating, setAuthenticating] = useState(false);
+  const authRequest = useRef(0);
+  const actionBusy = useRef(false);
+
+  useEffect(() => {
+    let alive = true;
+    void nativeBiometricAvailable().then((available) => { if (alive) setBiometricAvailable(available); });
+    return () => { alive = false; authRequest.current++; void cancelNativeBiometric(); };
+  }, []);
   const [connecting, setConnecting] = useState(false);
   const [vehicleNames, setVehicleNames] = useStored<Record<string, string>>("vehicleNames", {});
   const [data, setData] = useState(EMPTY_DATA);
@@ -90,6 +101,8 @@ const Dashboard = () => {
     lastSafeStoppedAt, lastReadingAt, resumeUntil, now);
   const economyWaiting = batteryEconomy && !hadConnection && !conn && !connecting && !simulation;
   const screenState = useScreenAwake(keepScreenOn && !sessionStopped && !economyResting && !economyWaiting);
+  const latestSpeed = useRef({ speed: data.speed, at: lastSpeedAt });
+  latestSpeed.current = { speed: data.speed, at: lastSpeedAt };
   const parked = canDisconnect(data.speed, lastSpeedAt, now);
   const vehicleKey = conn?.vin ?? conn?.device?.id ?? "";
 
@@ -101,6 +114,7 @@ const Dashboard = () => {
   }, [economyResting]);
 
   const requestProtectedAction = (action: "disconnect" | "stop" | "screen") => {
+    authRequest.current++;
     setPin("");
     setPinError("");
     setProtectedAction(action);
@@ -277,7 +291,8 @@ const Dashboard = () => {
   };
 
   const disconnect = async () => {
-    if (!conn || !canDisconnect(data.speed, lastSpeedAt)) return;
+    const current = activeConnection.current;
+    if (!current || !canDisconnect(latestSpeed.current.speed, latestSpeed.current.at)) return;
     generation.current++;
     clearTimeout(retryTimer.current);
     activeConnection.current = null;
@@ -286,23 +301,24 @@ const Dashboard = () => {
     setLastSpeedAt(0);
     setSimulation(false);
     injSmooth.current = 0;
-    await conn.disconnect();
+    await current.disconnect();
     await stopNativeMonitor();
     setStatus("Desconectado com segurança");
   };
 
-  const confirmProtectedAction = async () => {
-    if (ending) return;
-    if (!validSessionPin(pin)) { setPinError("Senha incorreta."); return; }
-    if (protectedAction === "disconnect") {
-      if (!canDisconnect(data.speed, lastSpeedAt)) {
-        setPinError("Aguarde uma leitura recente de velocidade zero.");
-        return;
-      }
+  const executeProtectedAction = async (action: "disconnect" | "stop" | "screen") => {
+    if (actionBusy.current) return;
+    if (action === "disconnect" && !canDisconnect(latestSpeed.current.speed, latestSpeed.current.at)) {
+      setPinError("Aguarde uma leitura recente de velocidade zero.");
+      return;
+    }
+    actionBusy.current = true;
+    try {
+    if (action === "disconnect") {
       await disconnect();
-    } else if (protectedAction === "screen") {
+    } else if (action === "screen") {
       setKeepScreenOn(false);
-    } else if (protectedAction === "stop") {
+    } else if (action === "stop") {
       setEnding(true);
       generation.current++;
       clearTimeout(retryTimer.current);
@@ -328,9 +344,42 @@ const Dashboard = () => {
         setEnding(false);
       }
     }
+    authRequest.current++;
     setProtectedAction(null);
     setPin("");
+    } finally { actionBusy.current = false; }
   };
+
+  const confirmProtectedAction = async () => {
+    if (ending || authenticating || !protectedAction) return;
+    if (!validSessionPin(pin)) { setPinError("Senha incorreta."); return; }
+    await executeProtectedAction(protectedAction);
+  };
+
+  const usePinInstead = () => {
+    authRequest.current++;
+    void cancelNativeBiometric();
+    setAuthenticating(false);
+  };
+
+  const confirmWithBiometric = async () => {
+    if (!protectedAction || authenticating || ending) return;
+    const action = protectedAction;
+    const request = ++authRequest.current;
+    setAuthenticating(true);
+    setPinError("");
+    const approved = await authenticateNativeBiometric();
+    if (!mounted.current || request !== authRequest.current) return;
+    setAuthenticating(false);
+    if (approved) await executeProtectedAction(action);
+    else setPinError("Biometria não confirmada. Tente novamente ou digite o PIN.");
+  };
+
+  useEffect(() => {
+    if (protectedAction && biometrics && biometricAvailable) void confirmWithBiometric();
+    // A new protected action starts exactly one prompt; retries require a tap.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [protectedAction]);
 
   const spec = FUEL_SPECS[calibration.fuel];
   const airGs = effectiveMaf(data.maf, data.rpm, data.map, data.iat, calibration.cylinders);
@@ -538,6 +587,7 @@ const Dashboard = () => {
 
         {showSettings && (
           <SettingsPanel
+            biometrics={biometrics} biometricAvailable={biometricAvailable} onBiometricsChange={setBiometrics}
             connected={Boolean(conn)} connecting={connecting} parked={parked} simulation={simulation}
             autoPip={autoPip} onAutoPipChange={setAutoPip}
             keepScreenOn={keepScreenOn} onKeepScreenOnChange={(enabled) => { if (enabled) setKeepScreenOn(true); else requestProtectedAction("screen"); }}
@@ -579,19 +629,25 @@ const Dashboard = () => {
           ))}
         </div>
       </div>
-      <AlertDialog open={protectedAction !== null} onOpenChange={(open) => { if (!open && !ending) { setProtectedAction(null); setPin(""); } }}>
+      <AlertDialog open={protectedAction !== null} onOpenChange={(open) => { if (!open && !ending) { usePinInstead(); setProtectedAction(null); setPin(""); } }}>
         <AlertDialogContent>
           <form onSubmit={(event) => { event.preventDefault(); void confirmProtectedAction(); }} className="space-y-4">
           <AlertDialogHeader>
             <AlertDialogTitle>{protectedAction === "screen" ? "Permitir que a tela apague?" : protectedAction === "stop" ? "Encerrar o Motor Protegido?" : "Desconectar do leitor OBD2?"}</AlertDialogTitle>
             <AlertDialogDescription>{protectedAction === "screen" ? "A suspensão automática da tela será liberada; o monitoramento não será encerrado." : "A leitura e os avisos de temperatura serão interrompidos. Confirme somente após estacionar em segurança."}</AlertDialogDescription>
           </AlertDialogHeader>
+          {biometrics && biometricAvailable && (
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" disabled={authenticating || ending || (protectedAction === "disconnect" && !parked)} onClick={() => void confirmWithBiometric()}>{authenticating ? "Aguardando biometria..." : "Confirmar com biometria"}</Button>
+              <Button type="button" variant="outline" disabled={ending} onClick={usePinInstead}>Digitar PIN</Button>
+            </div>
+          )}
           <label htmlFor="session-pin" className="block font-semibold">Senha de confirmação</label>
-          <Input id="session-pin" type="password" inputMode="numeric" autoComplete="off" maxLength={4} value={pin} disabled={ending} aria-invalid={Boolean(pinError)} aria-describedby={pinError ? "pin-error" : undefined} onChange={(event) => { setPin(event.target.value.replace(/\D/g, "")); setPinError(""); }} />
+          <Input id="session-pin" type="password" inputMode="numeric" autoComplete="off" maxLength={4} value={pin} disabled={ending || authenticating} aria-invalid={Boolean(pinError)} aria-describedby={pinError ? "pin-error" : undefined} onChange={(event) => { setPin(event.target.value.replace(/\D/g, "")); setPinError(""); }} />
           {pinError && <p id="pin-error" className="text-sm text-destructive" role="alert">{pinError}</p>}
           <AlertDialogFooter>
             <AlertDialogCancel disabled={ending}>{protectedAction === "disconnect" ? "Manter conectado" : "Cancelar"}</AlertDialogCancel>
-            <Button type="submit" disabled={ending || (protectedAction === "disconnect" && !parked)}>{ending ? "Encerrando..." : protectedAction === "screen" ? "Liberar suspensão" : protectedAction === "stop" ? "Confirmar encerramento" : "Confirmar desconexão"}</Button>
+            <Button type="submit" disabled={ending || authenticating || (protectedAction === "disconnect" && !parked)}>{ending ? "Encerrando..." : protectedAction === "screen" ? "Liberar suspensão" : protectedAction === "stop" ? "Confirmar encerramento" : "Confirmar desconexão"}</Button>
           </AlertDialogFooter>
           </form>
         </AlertDialogContent>
