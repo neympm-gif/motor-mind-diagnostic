@@ -1,5 +1,5 @@
 # Roadmap
-- [ ] Adicionar biometria opcional com PIN alternativo e testar confirmação/cancelamento
+- [x] Biometria opcional com PIN alternativo; 95 testes passaram, incluindo falha, cancelamento e movimento durante confirmação; Ajustes e PIN conferidos no navegador
 - [ ] Validar digital/rosto no Android físico: depende do APK 1.5 e aparelho com biometria cadastrada
 - [x] Faixa amarela de atenção com padrão 98°C e vermelho em 100°C, mantendo limites ajustáveis e escolhas já salvas
 - [x] Economia ativada por padrão, opção nos Ajustes e liberação segura da tela sem interromper vigilância; 84 testes passaram e Ajustes verificados no navegador

@@ -321,7 +321,8 @@ describe("biometria opcional", () => {
     fireEvent.click(screen.getByRole("button", { name: "Desconectar leitor" }));
     await screen.findByRole("button", { name: "Aguardando biometria..." });
     fake.speed = 50;
-    await waitFor(() => expect(screen.getByRole("button", { name: "Desconectar leitor" })).toBeDisabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Confirmar desconexão" })).toBeDisabled());
+    await screen.findByText("Desconexão bloqueada: aguarde a leitura de velocidade zero.");
     await act(async () => resolve(true));
     expect(fake.disconnect).not.toHaveBeenCalled();
     expect(screen.getByText("Aguarde uma leitura recente de velocidade zero.")).toBeInTheDocument();
